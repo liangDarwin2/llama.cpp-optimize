@@ -1,0 +1,81 @@
+PTQ1_0 移植实测报告 / 2026-11-30
+
+环境及兼容性
+RTX 5060 8GB（SM120）、i7-14650HX、16GB RAM，Windows。
+源 llama.cpp-prism 只读参考，目标 experiments/engine，原基线 ebb6ab984c9a4714deb0061993839fbd80bea78b。
+目标原类型最大编号 43，新增 GGML_TYPE_PTQ1_0=143 没有覆盖现有类型。
+每块 128 权重、28 字节，qs[24]/qh[2]/FP16 scale，保持 Prism 编码和元素顺序。
+Bonsai 实际是 qwen35 混合注意力架构，402 个 PTQ 张量、353 个 F32、96 个 BF16；不是需要专家卸载的 MoE。
+目标原有 Hadamard/GDN 支持可复用，保留模型元数据和权重，不重新量化。
+
+修改范围
+868c5cb：类型注册、GGUF/Python/llama 枚举、CPU 量化/反量化/vecdot、加载与校验；CUDA GET_ROWS/转换/MMVQ/MMQ、tile loader、模板实例及构建；锁页失败保护及测试。
+d2591fd：Prism 专用 PT/KS decode 内核及激活布局，保留 SM120 的形状和融合限制；不支持的路径走正确 AoS 回退。非 PTQ 类型保持原路径。
+Windows 页对齐 VirtualUnlock 保留只读映射；加入可关闭整文件预读的 LLAMA_MMAP_PREFETCH。
+283fcf0：预设专属子进程环境，避免 Bonsai 特殊环境污染其他模型；显式卸载后加载等待旧进程退出。
+未引入已撤回的六项 CUDA 调优、WDDM 预算检查、PQ2、MTP 或其他 GPU 后端。
+没有移植源 FWHT+量化融合；当前使用目标已有 Hadamard 路径，数值及实际模型测试通过。
+
+构建
+CUDA 13.5.37 / MSVC 19.52.37029 / Ninja / Release / 120a-real。
+最终 llama-server --version：1.1.0-dev，build 7，commit 283fcf0。
+全量与最终增量构建成功。存在目标原有 ggml.c bool/指针转换警告，以及 CUDA 文件字符集警告；未宣称构建零警告。
+
+正确性验证
+源/目标实际 DLL 编解码对照：300 个随机用例，量化字节及反量化结果一致。
+test-ptq1_0-element-map：20,000 块、2,560,000 个位置，无不一致。
+test-ptq1_0-cuda-dot：5,000 组点积、20,000 整数精确检查、8,192 穷举，无不一致。该测试是主机模拟；另有真实 GPU 后端测试。
+CUDA test-backend-ops：323/323 报告通过，含 GET_ROWS、MMVQ/MMQ、多 token、非整齐行、实际 K 维度、广播/索引及融合。
+CPU PTQ 后端：203/203 报告通过。
+部分后端不支持的 CPY/非连续写入及 CPU FP16 激活组合明确 skip；总数包含跳过项，不能理解成每个组合都执行。
+锁页正向、可分页回退、强制拒绝回退以及两个 PTQ 测试：CTest 5/5。
+test-quantize-fns 输出覆盖所有类型并完成；test-llama-archs：441/441，含 Inkling2_loop CUDA/CPU 数值对照。部分架构 roundtrip/mixed batch 不支持而跳过。
+实际 Bonsai 中文天空解释、Python is_prime 输出人工检查通过；不是全面能力评测或困惑度评估。
+62,000 token 输入检索早期标记成功，truncated=false、cache_n=0；上下文配置始终 65,536。
+
+性能（均 64K 配置、Q4_0 K/V、FA on、default reasoning、未缓存输入）
+较早基础移植版本：2048-token prefill 432.04 t/s，decode 14.41 t/s。
+快速版本完整功能测试：2048-token prefill 638.24 t/s，decode 39.55 t/s；中文/代码 decode 41.73/42.13 t/s。
+快速版本长输入：62,000 token prefill 536.17 t/s（115.64 秒），decode 24.48 t/s，102 个生成 token，检索正确。
+稍后同一最终构建紧邻对照，均关闭整文件预读：
+  FAST=0：2048-token prefill 751.28 t/s，decode 15.12 t/s。
+  FAST=1、KS=1：prefill 795.10 t/s，decode 51.23 t/s。
+  FAST=1、KS=0：prefill 796.94 t/s，decode 50.07 t/s。
+三次生成内容相同，83 token，缓存命中为零。FAST decode 约 3.39 倍；prefill 差异不作为稳定优化收益，KS 单次约 2% 差异也不足以证明独立稳定收益，保留源已有分派。
+上述是单次测量，不是统计置信区间；不同轮次受 GPU/系统状态影响，不应选最高数字承诺持续速度。
+
+内存与写入（PDH 约 0.5 秒采样，峰值可能漏掉更短瞬态）
+62K 测试：进程 RSS 峰值 1143.82 MiB，private commit 8959.21 MiB；后者不是实际物理 RAM 占用。
+GPU 进程 dedicated 7127.93 MiB、shared 441.63 MiB；系统最低 available 5037.45 MiB。
+过程写 I/O 22,284 字节，包括 stdout 管道/网络，不能全当作硬盘写入。
+系统 page output 估算约 2.98 MB，系统磁盘写入峰值 14.27 MB/s，均含背景进程，无法归因于模型。
+紧邻 FAST 对照：dedicated 7259.68 MiB、shared 132 MiB，最低 available 5826 MiB，系统 page output=0。
+协议切换测试每次最多一个模型子进程；首次通过的三次子进程均无保护停止、系统 page output=0。
+日志/采样保留内存，子进程退出后才保存 JSON。模型/state/KV 不持久化，CUDA 编译缓存关闭。
+这些结果不等同于“整机零 SSD 写入”，也不保证其他应用占用增加时不会分页。
+
+加载保护事件
+早期移植版开启整文件预读时，测试监测器在 available RAM 1677 MiB 主动终止加载。
+原 Prism 原有二进制、同参数、同监测器下，也在 1571 MiB 被主动停止；没有完成该次原版生成性能对照。
+这不是 Prism 自身报错或证明原版不能运行。保护阈值是本次测试脚本的保守阈值，普通 BAT 未加入该监测器。
+移植版关闭整文件预读后完成上述短/长/切换测试；这支持降低加载瞬态内存的方案，但不能仅凭一次对照确定之前事件的全部原因。
+原版不认识新增预读变量，因此不能声称源/目标预读行为完全相同。
+
+API 与切换
+原生 /models、/v1/models 列出 8 个规范 alias；Bonsai=qwen3.8-27b。
+Chat、Responses、Anthropic JSON/SSE 都有实际请求；切换 Bonsai -> Qwen3.5-9B -> Bonsai，显式卸载/加载通过。
+修复前紧接显式 unload 的 load 会返回 500 model limit reached；修复后等旧进程退出，未出现两个模型进程重叠。
+其他 6 个模型配置已生成但未逐个实际加载，不能宣称全通过。Responses previous_response_id 不支持。
+
+原始数据
+../experiments/bonsai-fast-functional-long.json
+../experiments/bonsai-fallback-controlled.json
+../experiments/bonsai-fast-controlled.json
+../experiments/bonsai-ks-off-controlled.json
+../experiments/bonsai-prism-reference.json
+../experiments/ptq-cuda-fast-tests.json
+../experiments/ptq-cpu-tests.json
+../experiments/router-validation.json（最终交付目录版本复测）
+构建脚本及测试脚本均在 ../experiments；回滚见 README.txt。
+后续更新：当前部署为463fd5f；最新 MoE 参数、性能、输出回归及限制见 moe-optimization-report.txt。
+下文为前期基线记录，不代表当前版本的全部配置与性能。

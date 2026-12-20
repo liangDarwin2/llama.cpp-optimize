@@ -1,0 +1,78 @@
+{
+  "label": "live128",
+  "exe": "<workspace>\\ModelRouter\\bonsai\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 130688,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 130688,
+        "prompt_ms": 305795.333,
+        "prompt_per_token_ms": 2.339888383019099,
+        "prompt_per_second": 427.3708127520704,
+        "predicted_n": 80,
+        "predicted_ms": 15356.835,
+        "predicted_per_token_ms": 194.3903164556962,
+        "predicted_per_second": 5.144289171564322
+      },
+      "truncated": false,
+      "hash": "c78020c35824a270",
+      "tail": "ith the code.\"\nNeed output code only likely WILLOW-78524. Need final concise.\n</think>\n\nWILLOW-78524",
+      "retrieved": true
+    },
+    {
+      "action": 2048,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2048,
+        "prompt_ms": 2439.147,
+        "prompt_per_token_ms": 1.19098974609375,
+        "prompt_per_second": 839.6377914082259,
+        "predicted_n": 128,
+        "predicted_ms": 2419.723,
+        "predicted_per_token_ms": 19.052937007874014,
+        "predicted_per_second": 52.48534646321087
+      },
+      "truncated": false,
+      "hash": "eab7b2e5a249a1d3",
+      "tail": "/think>\n\nWILLOW-78524\n\nWILLOW-78524\n</think>\n\nWILLOW-78524\n</think>\n\nWILLOW-78524\n</think>\n\nWILLOW-7",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "deepseek-v4.1-flash-1017-distill-qwen-9b",
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "muse-glimmer-30b",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bonsai\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "3832": {
+        "abort_reason": null,
+        "samples": 651,
+        "peak": {
+          "rss_MiB": 2357.1640625,
+          "private_MiB": 10138.14453125,
+          "gpu_process_dedicated_MiB": 7047.90625,
+          "gpu_process_shared_MiB": 248.0,
+          "system_disk_write_Bps": 23468999.536240134,
+          "system_page_output_est_bytes": 7889364.199422341
+        },
+        "min_available_MiB": 5177.82421875,
+        "process_write_io_bytes_including_pipes": 22840,
+        "image": "<workspace>\\ModelRouter\\bonsai\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

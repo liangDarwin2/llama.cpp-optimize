@@ -1,0 +1,59 @@
+{
+  "label": "sched-final15",
+  "checks": [
+    {
+      "action": "qa",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 26,
+        "prompt_ms": 696.558,
+        "prompt_per_token_ms": 26.790692307692307,
+        "prompt_per_second": 37.32639636613175,
+        "predicted_n": 48,
+        "predicted_ms": 4945.177,
+        "predicted_per_token_ms": 105.21653191489361,
+        "predicted_per_second": 9.504209859424648
+      },
+      "hash": "43eab5e829ef1a50"
+    },
+    {
+      "action": "zh",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 27,
+        "prompt_ms": 653.33,
+        "prompt_per_token_ms": 24.197407407407407,
+        "prompt_per_second": 41.326741462966645,
+        "predicted_n": 48,
+        "predicted_ms": 4547.136,
+        "predicted_per_token_ms": 96.74757446808512,
+        "predicted_per_second": 10.336176441610718,
+        "draft_n": 14,
+        "draft_n_accepted": 7
+      },
+      "hash": "93982ff3e8398742"
+    }
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\experiments\\tmp9u0brhvr\\muse\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "17352": {
+        "abort_reason": null,
+        "samples": 36,
+        "peak": {
+          "rss_MiB": 3976.41796875,
+          "private_MiB": 8309.2265625,
+          "gpu_process_dedicated_MiB": 7271.76953125,
+          "gpu_process_shared_MiB": 176.0,
+          "system_disk_write_Bps": 3588435.3179879626,
+          "system_page_output_est_bytes": 0.0
+        },
+        "min_available_MiB": 4173.69921875,
+        "process_write_io_bytes_including_pipes": 6731,
+        "image": "<workspace>\\experiments\\tmp9u0brhvr\\muse\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

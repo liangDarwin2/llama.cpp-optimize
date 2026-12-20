@@ -1,0 +1,52 @@
+{
+  "label": "mid",
+  "exe": "<workspace>\\ModelRouter\\glm47\\llama-server.exe",
+  "ini": "<workspace>\\experiments\\glm47-tight.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 65536,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 65536,
+        "prompt_ms": 199340.453,
+        "prompt_per_token_ms": 3.0416939239501954,
+        "prompt_per_second": 328.76417713367994,
+        "predicted_n": 206,
+        "predicted_ms": 11957.6,
+        "predicted_per_token_ms": 58.329756097560974,
+        "predicted_per_second": 17.143908476617383
+      },
+      "truncated": false,
+      "hash": "693d3a1c121832d8",
+      "tail": "code is \"WILLOW-78524\".\n\n4.  **Final Output Generation:**\n    *   \"WILLOW-78524\"</think>WILLOW-78524",
+      "retrieved": true,
+      "exact_answer": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\glm47\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "17164": {
+        "abort_reason": null,
+        "samples": 431,
+        "peak": {
+          "rss_MiB": 6737.2421875,
+          "private_MiB": 8531.69921875,
+          "gpu_process_dedicated_MiB": 7104.140625,
+          "gpu_process_shared_MiB": 368.0,
+          "system_disk_write_Bps": 4944263.336848187,
+          "system_page_output_est_bytes": 5201193.807919354
+        },
+        "min_available_MiB": 2315.9453125,
+        "process_write_io_bytes_including_pipes": 53901,
+        "image": "<workspace>\\ModelRouter\\glm47\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

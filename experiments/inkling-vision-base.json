@@ -1,0 +1,94 @@
+{
+  "label": "base",
+  "exe": "<workspace>\\experiments\\build-ptq-sm120\\bin\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "0",
+  "checks": [
+    {
+      "action": 2048,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2048,
+        "prompt_ms": 9506.204,
+        "prompt_per_token_ms": 4.641701171875,
+        "prompt_per_second": 215.43825484914905,
+        "predicted_n": 96,
+        "predicted_ms": 3822.055,
+        "predicted_per_token_ms": 40.232157894736844,
+        "predicted_per_second": 24.85573860135451
+      },
+      "truncated": false,
+      "hash": "97c9ad9f3a826db1",
+      "tail": " to remember it. There's no actual secret beyond what's in the prompt. The repeated \"Archive record:",
+      "retrieved": true
+    },
+    {
+      "action": 4096,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 4096,
+        "prompt_ms": 12548.905,
+        "prompt_per_token_ms": 3.063697509765625,
+        "prompt_per_second": 326.4029809772247,
+        "predicted_n": 96,
+        "predicted_ms": 3407.6,
+        "predicted_per_token_ms": 35.869473684210526,
+        "predicted_per_second": 27.878859021011856
+      },
+      "truncated": false,
+      "hash": "d505295731a99335",
+      "tail": " it. There's no actual secret; the user provided it. The repeated \"Archive record: routine inventory",
+      "retrieved": true
+    },
+    {
+      "action": 4096,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 4096,
+        "prompt_ms": 12588.288,
+        "prompt_per_token_ms": 3.0733125,
+        "prompt_per_second": 325.38181522380165,
+        "predicted_n": 96,
+        "predicted_ms": 3455.574,
+        "predicted_per_token_ms": 36.37446315789474,
+        "predicted_per_second": 27.491814673915247
+      },
+      "truncated": false,
+      "hash": "d505295731a99335",
+      "tail": " it. There's no actual secret; the user provided it. The repeated \"Archive record: routine inventory",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\experiments\\build-ptq-sm120\\bin\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "21852": {
+        "abort_reason": null,
+        "samples": 102,
+        "peak": {
+          "rss_MiB": 5101.171875,
+          "private_MiB": 9500.10546875,
+          "gpu_process_dedicated_MiB": 6693.59765625,
+          "gpu_process_shared_MiB": 90.0,
+          "system_disk_write_Bps": 12853500.144051969,
+          "system_page_output_est_bytes": 2170802.144509261
+        },
+        "min_available_MiB": 2458.3984375,
+        "process_write_io_bytes_including_pipes": 8537,
+        "image": "<workspace>\\experiments\\build-ptq-sm120\\bin\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

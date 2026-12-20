@@ -1,0 +1,58 @@
+{
+  "label": "long",
+  "exe": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 130688,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 130688,
+        "prompt_ms": 304340.418,
+        "prompt_per_token_ms": 2.3287556470372186,
+        "prompt_per_second": 429.41388087335804,
+        "predicted_n": 268,
+        "predicted_ms": 11071.588,
+        "predicted_per_token_ms": 41.46662172284644,
+        "predicted_per_second": 24.115781765000648
+      },
+      "truncated": false,
+      "hash": "2f891921dffd54b5",
+      "tail": "It's not a real credential. Answer with the code only.\n\nNeed final answer just the code.WILLOW-78524",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "29000": {
+        "abort_reason": null,
+        "samples": 636,
+        "peak": {
+          "rss_MiB": 5228.03515625,
+          "private_MiB": 9571.66015625,
+          "gpu_process_dedicated_MiB": 6767.59765625,
+          "gpu_process_shared_MiB": 90.0,
+          "system_disk_write_Bps": 9433963.458841333,
+          "system_page_output_est_bytes": 4058593.6893265303
+        },
+        "min_available_MiB": 2473.15625,
+        "process_write_io_bytes_including_pipes": 15493,
+        "image": "<workspace>\\ModelRouter\\bin\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

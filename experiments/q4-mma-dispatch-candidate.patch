@@ -1,0 +1,17 @@
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index eb0ed0e..4878bfe 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -784,6 +784,12 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+     // If Turing tensor cores are available, use them:
+     if (turing_mma_available(cc)) {
+         if (can_use_vector_kernel) {
++            static const bool q4_decode_mma = getenv("GGML_CUDA_Q4_DECODE_MMA") && atoi(getenv("GGML_CUDA_Q4_DECODE_MMA")) != 0;
++            if (q4_decode_mma && cc == GGML_CUDA_CC_BLACKWELL && Q->ne[0] == 256 &&
++                Q->ne[1] <= 2 && gqa_opt_applies && gqa_ratio > 4 &&
++                K->type == GGML_TYPE_Q4_0 && V->type == GGML_TYPE_Q4_0) {
++                return BEST_FATTN_KERNEL_MMA_F16;
++            }
+             if (!ggml_is_quantized(K->type) && !ggml_is_quantized(V->type)) {
+                 // the sparse gather exists only in the MMA kernel: (DKQ, DV, 1, 8) with GQA > 4
+                 const bool sparse_decode = gqa_opt_applies && gqa_ratio > 4 &&

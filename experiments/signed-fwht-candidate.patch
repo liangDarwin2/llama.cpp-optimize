@@ -1,0 +1,192 @@
+diff --git a/ggml/src/ggml-cuda/fwht.cu b/ggml/src/ggml-cuda/fwht.cu
+index 0ee3da6..3a81866 100644
+--- a/ggml/src/ggml-cuda/fwht.cu
++++ b/ggml/src/ggml-cuda/fwht.cu
+@@ -240,3 +240,106 @@ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
+             return false;
+     }
+ }
++
++// Signed load fusion adapted from Prism; the existing unsigned kernels stay unchanged.
++template <int N, int NT, typename T>
++__launch_bounds__(NT, 1)
++__global__ void fwht_cuda_block_signed(const T * src, float * dst, const int64_t n_rows, const float scale, const float * signs, const int n_blk) {
++    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
++    constexpr int NE        = N / NT;
++    static_assert(NE >= 1 && N % NT == 0 && NT % warp_size == 0, "bad FWHT block shape");
++
++    __shared__ float s[N];
++
++    const int64_t r = blockIdx.x;
++    if (r >= n_rows) {
++        return;
++    }
++
++    src += r * N;
++    dst += r * N;
++
++    const int tid  = threadIdx.x;
++    const int lane = tid % warp_size;
++
++    ggml_cuda_pdl_sync();
++
++    float reg[NE];
++#pragma unroll
++    for (int i = 0; i < NE; ++i) {
++        reg[i] = (ggml_cuda_cast<float>(src[i * NT + tid]) * signs[(r % n_blk) * N + i * NT + tid]) * scale;
++    }
++
++    // stages within a warp: partner differs in the lane bits
++#pragma unroll
++    for (int h = 1; h < warp_size; h *= 2) {
++#pragma unroll
++        for (int j = 0; j < NE; j++) {
++            const float val  = reg[j];
++            const float val2 = ggml_cuda_shfl_xor(val, h, warp_size);
++            reg[j] = (lane & h) == 0 ? val + val2 : val2 - val;
++        }
++    }
++
++    // stages across warps: partner differs in the thread-index bits above the lane
++#pragma unroll
++    for (int h = warp_size; h < NT; h *= 2) {
++#pragma unroll
++        for (int j = 0; j < NE; j++) {
++            s[j * NT + tid] = reg[j];
++        }
++        __syncthreads();
++#pragma unroll
++        for (int j = 0; j < NE; j++) {
++            const float val  = reg[j];
++            const float val2 = s[j * NT + (tid ^ h)];
++            reg[j] = (tid & h) == 0 ? val + val2 : val2 - val;
++        }
++        __syncthreads();
++    }
++
++    // stages above the block width: partner is another register of the same thread
++#pragma unroll
++    for (int h = NT; h < N; h *= 2) {
++        const int step = h / NT;
++#pragma unroll
++        for (int j = 0; j < NE; j += 2 * step) {
++#pragma unroll
++            for (int k = 0; k < step; k++) {
++                const float x = reg[j + k];
++                const float y = reg[j + k + step];
++                reg[j + k]        = x + y;
++                reg[j + k + step] = x - y;
++            }
++        }
++    }
++
++#pragma unroll
++    for (int i = 0; i < NE; ++i) {
++        dst[i * NT + tid] = reg[i];
++    }
++}
++
++
++bool ggml_cuda_op_fwht_signed_ptq(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
++                                const ggml_tensor * signs, ggml_tensor * dst) {
++    if (src->type != GGML_TYPE_F32 || signs->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
++        !ggml_is_contiguous(src) || !ggml_is_contiguous(signs) || !ggml_is_contiguous(dst) ||
++        dst->ne[0] != 1024 || signs->ne[0] % 1024 != 0 || ggml_nelements(src) != ggml_nelements(dst)) {
++        return false;
++    }
++    // Keep each output row separate from other rows' inputs, including reused graph buffers.
++    auto overlaps = [](const ggml_tensor * a, const ggml_tensor * b) {
++        const uintptr_t x = (uintptr_t) a->data, y = (uintptr_t) b->data;
++        return x < y + ggml_nbytes(b) && y < x + ggml_nbytes(a);
++    };
++    if (overlaps(signs, dst) || (src->data != dst->data && overlaps(src, dst))) {
++        return false;
++    }
++    const int64_t rows = ggml_nelements(dst) / 1024;
++    const ggml_cuda_kernel_launch_params lp(dim3((unsigned) rows, 1, 1), dim3(512, 1, 1), 0, ctx.stream());
++    ggml_cuda_kernel_launch(fwht_cuda_block_signed<1024, 512, float>, lp,
++        (const float *) src->data, (float *) dst->data, rows, 1.0f / 32.0f,
++        (const float *) signs->data, (int) (signs->ne[0] / 1024));
++    return true;
++}
+diff --git a/ggml/src/ggml-cuda/fwht.cuh b/ggml/src/ggml-cuda/fwht.cuh
+index e7ad534..e286cca 100644
+--- a/ggml/src/ggml-cuda/fwht.cuh
++++ b/ggml/src/ggml-cuda/fwht.cuh
+@@ -4,3 +4,6 @@ bool ggml_cuda_op_mul_mat_use_fwht(const struct ggml_tensor * op);
+ 
+ // Returns whether the Fast Walsh-Hadamard transform could be used.
+ bool ggml_cuda_op_fwht(ggml_backend_cuda_context & ctx, const ggml_tensor * src, ggml_tensor * dst);
++
++bool ggml_cuda_op_fwht_signed_ptq(ggml_backend_cuda_context & ctx, const ggml_tensor * src,
++                                const ggml_tensor * signs, ggml_tensor * dst);
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 1270d9b..b2939fb 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -4583,6 +4583,24 @@ static int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph
+         return 0;
+     }
+ 
++    // Fuse Prism's signed 1024-wide rotation without an intermediate sign-multiply pass.
++    static const bool signed_fwht = getenv("GGML_CUDA_SIGNED_FWHT") && atoi(getenv("GGML_CUDA_SIGNED_FWHT")) != 0;
++    if (signed_fwht && ggml_can_fuse_subgraph(cgraph, i,
++            { GGML_OP_MUL, GGML_OP_RESHAPE, GGML_OP_MUL_MAT }, { i + 2 })) {
++        const ggml_tensor * mul = cgraph->nodes[i];
++        const ggml_tensor * reshape = cgraph->nodes[i + 1];
++        ggml_tensor * mm = cgraph->nodes[i + 2];
++        const ggml_tensor * x = mul->src[0];
++        const ggml_tensor * signs = mul->src[1];
++        if (ggml_get_op_params_i32(mm, 1) == GGML_HINT_SRC0_IS_HADAMARD &&
++            mm->src[0]->type == GGML_TYPE_F32 && mm->src[1] == reshape && reshape->src[0] == mul &&
++            signs->ne[1] == 1 && signs->ne[2] == 1 && signs->ne[3] == 1 &&
++            signs->ne[0] == x->ne[0] && mul->type == GGML_TYPE_F32 &&
++            ggml_cuda_op_fwht_signed_ptq(*cuda_ctx, x, signs, mm)) {
++            return 2;
++        }
++    }
++
+     ggml_tensor * node = cgraph->nodes[i];
+ 
+     if (node->op == GGML_OP_MUL_MAT_ID && cuda_ctx->stream_context().concurrent_events.empty() &&
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index 54778e8..f9d0592 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -6365,6 +6365,26 @@ struct test_mul_mat_hadamard : public test_mul_mat {
+     }
+ };
+ 
++// Compare signed rotation against the CPU matrix reference with odd row counts.
++struct test_signed_fwht : public test_mul_mat_hadamard {
++    int cols;
++    explicit test_signed_fwht(int cols) : test_mul_mat_hadamard(), cols(cols) {}
++    ggml_tensor * build_graph(ggml_context * ctx, ggml_context * ctx_weights) override {
++        ggml_tensor * a = ggml_new_tensor_2d(ctx_weights, GGML_TYPE_F32, 1024, 1024);
++        ggml_set_name(a, "a");
++        ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 5120, cols);
++        ggml_set_name(x, "x");
++        ggml_tensor * signs = ggml_new_tensor_1d(ctx_weights, GGML_TYPE_F32, 5120);
++        ggml_set_name(signs, "signs");
++        ggml_tensor * product = ggml_mul(ctx, x, signs);
++        ggml_tensor * reshaped = ggml_reshape_2d(ctx, product, 1024, 5 * cols);
++        ggml_tensor * out = ggml_mul_mat(ctx, a, reshaped);
++        ggml_mul_mat_set_hint(out, GGML_HINT_SRC0_IS_HADAMARD);
++        return out;
++    }
++    std::string op_desc(ggml_tensor *) override { return "SIGNED_FWHT"; }
++};
++
+ // FP4 W4A8 path (GGML_PREC_Q8 on src1 disallows 4-bit activations)
+ struct test_mul_mat_w4a8 : public test_mul_mat {
+     test_mul_mat_w4a8(ggml_type type_a = GGML_TYPE_NVFP4, ggml_type type_b = GGML_TYPE_F32,
+@@ -13441,6 +13461,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+     test_cases.emplace_back(new test_gla(GGML_TYPE_F32, 32, 64, 128, 4));
+ 
+     // FWHT tests
++    for (int cols : {1, 7, 64}) {
++        test_cases.emplace_back(new test_signed_fwht(cols));
++    }
+     test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F32, 128, 1, 128));
+     test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F32, 64, 1, 64));
+     test_cases.emplace_back(new test_mul_mat_hadamard(GGML_TYPE_F32, GGML_TYPE_F32, 256, 1, 256));

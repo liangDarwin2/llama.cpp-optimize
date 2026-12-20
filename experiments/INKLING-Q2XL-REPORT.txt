@@ -1,0 +1,14 @@
+Inkling Q2_K_XL configuration update, 2026-11-29
+Model: C:\Users\liang\Downloads\gguf\Inkling-2-Mini-UD-Q2_K_XL.gguf
+Size: 9138716608 bytes
+SHA256: b42841608ea380ddde5a3f1125081357128a3c71b80d006246de4e31292fc6c1
+Main launcher: start-inkling.bat
+Context 65536; Q8 KV; ubatch512; two RAM checkpoints; no repack; read-only mmap trim.
+CPU expert placement: original peripheral layers plus core layers 6 and 9. All layers and active experts still execute.
+Source and binaries unchanged. Startup files backed up under backups/inkling-before-q2xl-20261129-225452.
+Actual input tested: up to8192 tokens. Full64K input not tested for this new GGUF.
+2K: pp555.54, tg29.19; 8K: pp589.44, tg28.85; sampled whole-card peak7650MiB.
+Arithmetic, Chinese translation and Python function API tests passed.
+Service started on0.0.0.0:18081; alias inkling-2-mini; PID recorded in inkling-q2xl-running.json.
+Companion Q4 launcher path/layout updated, but new-model Q4 configuration not tested.
+Hash is a local full-file digest, not a comparison against an upstream checksum.

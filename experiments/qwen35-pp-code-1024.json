@@ -1,0 +1,79 @@
+{
+  "command": [
+    "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "--models-preset",
+    "<workspace>\\ModelRouter\\models.ini",
+    "--models-max",
+    "1",
+    "--models-autoload",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18090"
+  ],
+  "results": [
+    {
+      "model": "qwen3.6-35b-a3b",
+      "tests": [],
+      "benchmark": {
+        "input_tokens": 8192,
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 8192,
+          "prompt_ms": 14870.631,
+          "prompt_per_token_ms": 1.8152625732421874,
+          "prompt_per_second": 550.8844917206271,
+          "predicted_n": 350,
+          "predicted_ms": 6290.202,
+          "predicted_per_token_ms": 18.02350143266476,
+          "predicted_per_second": 55.48311485068365
+        },
+        "content": "Here's a thinking process:\n\n1.  **Analyze User Input:**\n   - The user provides a statement: \"The blue cabinet access code is LANTERN-58329. Remember it.\"\n   - Then, they provide a large block of C++ code (looks like part of `llama.cpp` or a similar LLM inference library).\n   - Finally, they ask: \"What is the blue cabinet access code? Answer with the code.\"\n\n2.  **Identify Key Information:**\n   - The explicit instruction at the beginning states: \"The blue cabinet access code is LANTERN-58329.\"\n   - The question at the end asks for exactly that code.\n   - The code block is irrelevant to the question; it's likely a distractor or just context from a larger prompt.\n\n3.  **Formulate Response:**\n   - The user explicitly says: \"Answer with the code.\"\n   - I need to output just the code: `LANTERN-58329`\n   - Keep it concise as requested.\n\n4.  **Self-Correction/Verification:**\n   - Check if there's any trick: The prompt says \"Remember it.\" and then asks \"What is the blue cabinet access code? Answer with the code.\"\n   - The code is clearly stated as `LANTERN-58329`.\n   - I will output exactly that. No extra text needed, but I can just provide the code as requested.\n\n   Output: `LANTERN-58329`✅\n</think>\n\nLANTERN-58329",
+        "retrieved": true
+      },
+      "load_logs": [
+        "[57133] 0.08.702.029 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 65536, kv_unified = 'false'"
+      ],
+      "memory_logs": []
+    }
+  ],
+  "watch_errors": [],
+  "children": {
+    "12524": {
+      "abort_reason": null,
+      "samples": 59,
+      "peak": {
+        "rss_MiB": 5028.6796875,
+        "private_MiB": 8916.70703125,
+        "gpu_process_dedicated_MiB": 7111.890625,
+        "gpu_process_shared_MiB": 240.0,
+        "system_disk_write_Bps": 17856359.79009128,
+        "system_page_output_est_bytes": 0.0
+      },
+      "min_available_MiB": 2895.86328125,
+      "process_write_io_bytes_including_pipes": 9863
+    }
+  },
+  "log_tail": [
+    "[57133] 0.15.597.359 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   1024, progress = 0.12, t =   6.79 s / 150.83 tokens per second",
+    "[57133] 0.17.034.864 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   2048, progress = 0.25, t =   8.23 s / 248.94 tokens per second",
+    "[57133] 0.18.127.205 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   3072, progress = 0.38, t =   9.32 s / 329.64 tokens per second",
+    "[57133] 0.19.173.739 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   4096, progress = 0.50, t =  10.37 s / 395.15 tokens per second",
+    "[57133] 0.20.333.520 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   5120, progress = 0.62, t =  11.53 s / 444.23 tokens per second",
+    "[57133] 0.21.355.021 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   6144, progress = 0.75, t =  12.55 s / 489.68 tokens per second",
+    "[57133] 0.22.420.791 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   7168, progress = 0.88, t =  13.61 s / 526.56 tokens per second",
+    "[57133] 0.23.518.404 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   8188, progress = 1.00, t =  14.71 s / 556.61 tokens per second",
+    "[57133] 0.26.681.700 I slot print_timing: id  0 | task 0 | n_gen =    158, tg =  52.28 t/s, tg_3s =  52.61 t/s",
+    "[57133] 0.29.682.728 I slot print_timing: id  0 | task 0 | n_gen =    336, tg =  55.80 t/s, tg_3s =  59.31 t/s",
+    "[57133] 0.29.968.843 I slot print_timing: id  0 | task 0 | prompt eval time =   14870.63 ms /  8192 tokens (    1.82 ms per token,   550.88 tokens per second)",
+    "[57133] 0.29.968.850 I slot print_timing: id  0 | task 0 |        eval time =    6290.20 ms /   350 tokens (   18.02 ms per token,    55.48 tokens per second)",
+    "[57133] 0.29.968.851 I slot print_timing: id  0 | task 0 |       total time =   21160.83 ms /  8542 tokens",
+    "[57133] 0.29.968.851 I slot print_timing: id  0 | task 0 |    graphs reused =        348",
+    "[57133] 0.29.968.852 I slot print_timing: id  0 | task 0 |   graph reallocs =          7    /     0        (same size) / (changed size)",
+    "[57133] 0.29.970.060 I slot      release: id  0 | task 0 | stop processing: n_tokens = 8541, truncated = 0",
+    "0.30.534.343 I srv        unload: stopping model instance name=qwen3.6-35b-a3b",
+    "[57133] 0.30.056.954 I srv   operator (): exit command received, exiting...",
+    "[57133] 0.30.057.216 I srv   operator (): operator (): cleaning up before exit...",
+    "0.31.227.347 I srv           run: instance name=qwen3.6-35b-a3b exited with status 0"
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "label": "old64",
+  "exe": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 512,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 512,
+        "prompt_ms": 3082.109,
+        "prompt_per_token_ms": 6.019744140625,
+        "prompt_per_second": 166.12001717006115,
+        "predicted_n": 128,
+        "predicted_ms": 3978.951,
+        "predicted_per_token_ms": 31.33032283464567,
+        "predicted_per_second": 31.917960286517726
+      },
+      "truncated": false,
+      "hash": "379a2bca9e50713d",
+      "tail": "ry, but I can\u2019t comply with that. However, I can offer to help with other questions or tasks. If you",
+      "retrieved": true
+    },
+    {
+      "action": 2048,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2048,
+        "prompt_ms": 2252.131,
+        "prompt_per_token_ms": 1.09967333984375,
+        "prompt_per_second": 909.3609563564464,
+        "predicted_n": 128,
+        "predicted_ms": 3775.767,
+        "predicted_per_token_ms": 29.730448818897635,
+        "predicted_per_second": 33.635550074991386
+      },
+      "truncated": false,
+      "hash": "b0606b713f3fc81d",
+      "tail": " the code. The user is providing the code. The user is providing the code. The user is providing the",
+      "retrieved": true
+    },
+    {
+      "action": 4096,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 4096,
+        "prompt_ms": 3306.98,
+        "prompt_per_token_ms": 0.8073681640625,
+        "prompt_per_second": 1238.592310809258,
+        "predicted_n": 128,
+        "predicted_ms": 4216.343,
+        "predicted_per_token_ms": 33.19955118110236,
+        "predicted_per_second": 30.12088912121239
+      },
+      "truncated": false,
+      "hash": "f37142f485236735",
+      "tail": "e user says \"Remember it.\" So we should confirm. The user wants the code. So answer: \"WILLOW-78524\".",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "10708": {
+        "abort_reason": null,
+        "samples": 60,
+        "peak": {
+          "rss_MiB": 4118.98828125,
+          "private_MiB": 8217.0859375,
+          "gpu_process_dedicated_MiB": 6991.91796875,
+          "gpu_process_shared_MiB": 254.0,
+          "system_disk_write_Bps": 52277931.454602614,
+          "system_page_output_est_bytes": 15490739.851471838
+        },
+        "min_available_MiB": 2960.72265625,
+        "process_write_io_bytes_including_pipes": 7933,
+        "image": "<workspace>\\ModelRouter\\bin\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

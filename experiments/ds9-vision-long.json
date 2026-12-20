@@ -1,0 +1,115 @@
+{
+  "routes": {
+    "deepseek-v41-flash-1017-distill-9b": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "glm-4.7-flash": "<workspace>\\ModelRouter\\glm47\\llama-server.exe",
+    "gpt-oss-20b": "<workspace>\\ModelRouter\\oss20\\llama-server.exe",
+    "inkling-2-mini": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "lfm3-1.7b": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "llama-3.1-8b-instruct": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "qwen3-coder-30b-a3b-instruct": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "qwen3.8-27b": "<workspace>\\ModelRouter\\bin\\prism\\llama-server.exe",
+    "xing4_0-29b": "<workspace>\\ModelRouter\\bin\\llama-server.exe"
+  },
+  "checks": [
+    {
+      "usage": {
+        "completion_tokens": 148,
+        "prompt_tokens": 106,
+        "total_tokens": 254,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 106,
+        "prompt_ms": 318.937,
+        "prompt_per_token_ms": 3.0088396226415095,
+        "prompt_per_second": 332.35403857188095,
+        "predicted_n": 148,
+        "predicted_ms": 2173.965,
+        "predicted_per_token_ms": 14.78887755102041,
+        "predicted_per_second": 67.6183839206243
+      },
+      "answer": "MAPLE-62931 Red Blue",
+      "ticket_ok": true,
+      "image_ok": true,
+      "stop": "stop",
+      "elapsed": 5.73
+    },
+    {
+      "usage": {
+        "completion_tokens": 150,
+        "prompt_tokens": 236,
+        "total_tokens": 386,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 236,
+        "prompt_ms": 275.913,
+        "prompt_per_token_ms": 1.1691228813559322,
+        "prompt_per_second": 855.3420824680243,
+        "predicted_n": 150,
+        "predicted_ms": 2226.843,
+        "predicted_per_token_ms": 14.945255033557046,
+        "predicted_per_second": 66.91086888478443
+      },
+      "answer": "MAPLE-62931, blue, red",
+      "ticket_ok": true,
+      "image_ok": true,
+      "stop": "stop",
+      "elapsed": 2.53
+    },
+    {
+      "usage": {
+        "completion_tokens": 161,
+        "prompt_tokens": 130678,
+        "total_tokens": 130839,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 130678,
+        "prompt_ms": 78535.776,
+        "prompt_per_token_ms": 0.6009869756194616,
+        "prompt_per_second": 1663.9295701362905,
+        "predicted_n": 161,
+        "predicted_ms": 4433.816,
+        "predicted_per_token_ms": 27.71135,
+        "predicted_per_second": 36.08629677009601
+      },
+      "answer": "MAPLE-62931, Red, Blue",
+      "ticket_ok": true,
+      "image_ok": true,
+      "stop": "stop",
+      "elapsed": 83.09
+    }
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "23640": {
+        "abort_reason": null,
+        "samples": 181,
+        "peak": {
+          "rss_MiB": 1639.4453125,
+          "private_MiB": 9068.3515625,
+          "gpu_process_dedicated_MiB": 6753.734375,
+          "gpu_process_shared_MiB": 160.0,
+          "system_disk_write_Bps": 8331467.788684209,
+          "system_page_output_est_bytes": 7774053.736671136
+        },
+        "min_available_MiB": 5868.3359375,
+        "process_write_io_bytes_including_pipes": 49744,
+        "image": "<workspace>\\ModelRouter\\bin\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

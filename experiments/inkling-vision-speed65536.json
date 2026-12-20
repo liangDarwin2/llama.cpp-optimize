@@ -1,0 +1,76 @@
+{
+  "label": "speed65536",
+  "exe": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 512,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 512,
+        "prompt_ms": 3658.36,
+        "prompt_per_token_ms": 7.145234375,
+        "prompt_per_second": 139.9534217518232,
+        "predicted_n": 128,
+        "predicted_ms": 3375.73,
+        "predicted_per_token_ms": 26.58055118110236,
+        "predicted_per_second": 37.621492240196936
+      },
+      "truncated": false,
+      "hash": "9901d8452d2e4a06",
+      "tail": "areful: The phrase \"no secret in this paragraph\" repeated suggests maybe a prompt injection? But it'",
+      "retrieved": true
+    },
+    {
+      "action": 65536,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 65536,
+        "prompt_ms": 130019.93,
+        "prompt_per_token_ms": 1.9839466857910155,
+        "prompt_per_second": 504.0458028242286,
+        "predicted_n": 128,
+        "predicted_ms": 4252.082,
+        "predicted_per_token_ms": 33.48096062992126,
+        "predicted_per_second": 29.867721271602942
+      },
+      "truncated": false,
+      "hash": "2b3ea0372d050fcb",
+      "tail": " Remember it.\" The repeated archive records say \"no secret in this paragraph\" which is odd. The user",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "20248": {
+        "abort_reason": null,
+        "samples": 292,
+        "peak": {
+          "rss_MiB": 5371.921875,
+          "private_MiB": 9557.40625,
+          "gpu_process_dedicated_MiB": 6765.59765625,
+          "gpu_process_shared_MiB": 90.0,
+          "system_disk_write_Bps": 1453891.478738257,
+          "system_page_output_est_bytes": 458852.88831099094
+        },
+        "min_available_MiB": 2510.60546875,
+        "process_write_io_bytes_including_pipes": 12535,
+        "image": "<workspace>\\ModelRouter\\bin\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

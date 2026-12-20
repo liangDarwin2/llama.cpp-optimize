@@ -1,0 +1,87 @@
+{
+  "label": "base128",
+  "exe": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+  "ini": "<workspace>\\experiments\\oss20-auto.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 512,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 512,
+        "prompt_ms": 3438.804,
+        "prompt_per_token_ms": 6.7164140625,
+        "prompt_per_second": 148.8889741898637,
+        "predicted_n": 128,
+        "predicted_ms": 4380.223,
+        "predicted_per_token_ms": 34.48994488188976,
+        "predicted_per_second": 28.993957613573556
+      },
+      "truncated": false,
+      "hash": "6c2a33d9fe67e109",
+      "tail": "e user is providing the code. The user is basically giving the code. The user is requesting the code",
+      "retrieved": true
+    },
+    {
+      "action": 2048,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2048,
+        "prompt_ms": 2353.099,
+        "prompt_per_token_ms": 1.14897412109375,
+        "prompt_per_second": 870.3416218357153,
+        "predicted_n": 128,
+        "predicted_ms": 4713.224,
+        "predicted_per_token_ms": 37.112,
+        "predicted_per_second": 26.945462384134512
+      },
+      "truncated": false,
+      "hash": "4adf8ed2f9126219",
+      "tail": "message|>WILLOW-78524. <|constrain|>. <|constrain|>. <|constrain|>.  <|constrain|>.   <|constrain|>.",
+      "retrieved": true
+    },
+    {
+      "action": 4096,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 4096,
+        "prompt_ms": 4127.09,
+        "prompt_per_token_ms": 1.00759033203125,
+        "prompt_per_second": 992.4668471004993,
+        "predicted_n": 128,
+        "predicted_ms": 4714.046,
+        "predicted_per_token_ms": 37.118472440944885,
+        "predicted_per_second": 26.94076383641568
+      },
+      "truncated": false,
+      "hash": "9d94015a2de52edb",
+      "tail": "umably not disallowed. It's not a secret. It's presumably not a secret. It's presumably not a secret",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "gpt-oss-20b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "27636": {
+        "abort_reason": null,
+        "samples": 64,
+        "peak": {
+          "rss_MiB": 4262.6875,
+          "private_MiB": 8291.8828125,
+          "gpu_process_dedicated_MiB": 6938.16796875,
+          "gpu_process_shared_MiB": 382.0,
+          "system_disk_write_Bps": 34355782.86228444,
+          "system_page_output_est_bytes": 831531.83691336
+        },
+        "min_available_MiB": 2910.97265625,
+        "process_write_io_bytes_including_pipes": 38454,
+        "image": "<workspace>\\ModelRouter\\bin\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

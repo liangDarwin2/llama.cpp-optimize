@@ -1,0 +1,59 @@
+{
+  "label": "isolated-mid",
+  "exe": "<workspace>\\ModelRouter\\oss20\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 65536,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 65536,
+        "prompt_ms": 46638.342,
+        "prompt_per_token_ms": 0.7116446228027343,
+        "prompt_per_second": 1405.195750740882,
+        "predicted_n": 74,
+        "predicted_ms": 2784.413,
+        "predicted_per_token_ms": 38.14264383561644,
+        "predicted_per_second": 26.21737508049273
+      },
+      "truncated": false,
+      "hash": "8fa59dbb45361258",
+      "tail": "CEDAR-75461.\" So answer: CEDAR-75461.<|end|><|start|>assistant<|channel|>final<|message|>CEDAR-75461",
+      "retrieved": true,
+      "normalized_match": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\oss20\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "26304": {
+        "abort_reason": null,
+        "samples": 114,
+        "peak": {
+          "rss_MiB": 6074.30859375,
+          "private_MiB": 8300.51171875,
+          "gpu_process_dedicated_MiB": 6938.16796875,
+          "gpu_process_shared_MiB": 382.0,
+          "system_disk_write_Bps": 3415892.5986311035,
+          "system_page_output_est_bytes": 0.0
+        },
+        "min_available_MiB": 2670.34765625,
+        "process_write_io_bytes_including_pipes": 10918,
+        "image": "<workspace>\\ModelRouter\\oss20\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

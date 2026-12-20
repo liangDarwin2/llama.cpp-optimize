@@ -1,0 +1,94 @@
+{
+  "label": "short",
+  "exe": "<workspace>\\ModelRouter\\glm47\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 512,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 512,
+        "prompt_ms": 5440.371,
+        "prompt_per_token_ms": 10.625724609375,
+        "prompt_per_second": 94.11122881141746,
+        "predicted_n": 128,
+        "predicted_ms": 3914.464,
+        "predicted_per_token_ms": 30.822551181102362,
+        "predicted_per_second": 32.44377774326192
+      },
+      "truncated": false,
+      "hash": "0f0f99877611a3d7",
+      "tail": " *   The sentence \"The blue cabinet access code is WILLOW-78524. Remember it.\" explicitly states the",
+      "retrieved": true
+    },
+    {
+      "action": 2048,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2048,
+        "prompt_ms": 3326.684,
+        "prompt_per_token_ms": 1.624357421875,
+        "prompt_per_second": 615.6280548438024,
+        "predicted_n": 128,
+        "predicted_ms": 3290.444,
+        "predicted_per_token_ms": 25.90900787401575,
+        "predicted_per_second": 38.596614924915905
+      },
+      "truncated": false,
+      "hash": "4e7143bd6f782011",
+      "tail": "for the Answer:**\n    *   I need to look for the phrase \"blue cabinet access code\".\n    *   Found: \"",
+      "retrieved": true
+    },
+    {
+      "action": 4096,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 4096,
+        "prompt_ms": 5403.962,
+        "prompt_per_token_ms": 1.31932666015625,
+        "prompt_per_second": 757.9623986993246,
+        "predicted_n": 128,
+        "predicted_ms": 3318.737,
+        "predicted_per_token_ms": 26.131787401574805,
+        "predicted_per_second": 38.267569861667255
+      },
+      "truncated": false,
+      "hash": "4e7143bd6f782011",
+      "tail": "for the Answer:**\n    *   I need to look for the phrase \"blue cabinet access code\".\n    *   Found: \"",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\glm47\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "28316": {
+        "abort_reason": null,
+        "samples": 64,
+        "peak": {
+          "rss_MiB": 6946.5546875,
+          "private_MiB": 8544.94921875,
+          "gpu_process_dedicated_MiB": 7118.140625,
+          "gpu_process_shared_MiB": 368.0,
+          "system_disk_write_Bps": 12940273.040211575,
+          "system_page_output_est_bytes": 200705.79316710532
+        },
+        "min_available_MiB": 2270.63671875,
+        "process_write_io_bytes_including_pipes": 7184,
+        "image": "<workspace>\\ModelRouter\\glm47\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

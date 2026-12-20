@@ -1,0 +1,52 @@
+{
+  "label": "long",
+  "exe": "<workspace>\\ModelRouter\\glm47\\llama-server.exe",
+  "ini": "<workspace>\\experiments\\glm47-tight.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 130688,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 130688,
+        "prompt_ms": 668494.672,
+        "prompt_per_token_ms": 5.115195519098923,
+        "prompt_per_second": 195.49594854512168,
+        "predicted_n": 217,
+        "predicted_ms": 20042.573,
+        "predicted_per_token_ms": 92.78968981481482,
+        "predicted_per_second": 10.777059412481622
+      },
+      "truncated": false,
+      "hash": "f5d4004004394c16",
+      "tail": "\n    *   The user wants the answer \"with the code\".\n    *   Answer: WILLOW-78524</think>WILLOW-78524",
+      "retrieved": true,
+      "exact_answer": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\glm47\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "14420": {
+        "abort_reason": null,
+        "samples": 1372,
+        "peak": {
+          "rss_MiB": 6757.109375,
+          "private_MiB": 8540.55078125,
+          "gpu_process_dedicated_MiB": 7104.140625,
+          "gpu_process_shared_MiB": 432.0,
+          "system_disk_write_Bps": 7083296.901018744,
+          "system_page_output_est_bytes": 16282899.846202245
+        },
+        "min_available_MiB": 2336.66015625,
+        "process_write_io_bytes_including_pipes": 70799,
+        "image": "<workspace>\\ModelRouter\\glm47\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

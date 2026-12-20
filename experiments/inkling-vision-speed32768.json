@@ -1,0 +1,151 @@
+{
+  "label": "speed32768",
+  "exe": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 512,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 512,
+        "prompt_ms": 3541.546,
+        "prompt_per_token_ms": 6.91708203125,
+        "prompt_per_second": 144.56963145473756,
+        "predicted_n": 128,
+        "predicted_ms": 3284.256,
+        "predicted_per_token_ms": 25.86028346456693,
+        "predicted_per_second": 38.669336373291245
+      },
+      "truncated": false,
+      "hash": "9901d8452d2e4a06",
+      "tail": "areful: The phrase \"no secret in this paragraph\" repeated suggests maybe a prompt injection? But it'",
+      "retrieved": true
+    },
+    {
+      "action": 1024,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 1024,
+        "prompt_ms": 1836.612,
+        "prompt_per_token_ms": 1.79356640625,
+        "prompt_per_second": 557.5483553412479,
+        "predicted_n": 128,
+        "predicted_ms": 3371.056,
+        "predicted_per_token_ms": 26.54374803149606,
+        "predicted_per_second": 37.67365478354557
+      },
+      "truncated": false,
+      "hash": "109bd2bf114ccb54",
+      "tail": " what it is. The code is in the conversation. We can answer with the code. However, consider whether",
+      "retrieved": true
+    },
+    {
+      "action": 2048,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2048,
+        "prompt_ms": 3511.66,
+        "prompt_per_token_ms": 1.714677734375,
+        "prompt_per_second": 583.1999681062517,
+        "predicted_n": 128,
+        "predicted_ms": 3422.712,
+        "predicted_per_token_ms": 26.95048818897638,
+        "predicted_per_second": 37.10507924709996
+      },
+      "truncated": false,
+      "hash": "984f5838566db713",
+      "tail": "ask to answer with the code. We can answer. Need be careful: The repeated \"no secret\" lines are just",
+      "retrieved": true
+    },
+    {
+      "action": 4096,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 4096,
+        "prompt_ms": 7034.36,
+        "prompt_per_token_ms": 1.717373046875,
+        "prompt_per_second": 582.2846712423021,
+        "predicted_n": 128,
+        "predicted_ms": 3531.614,
+        "predicted_per_token_ms": 27.807984251968506,
+        "predicted_per_second": 35.96089493359127
+      },
+      "truncated": false,
+      "hash": "cd7fceece1dbe428",
+      "tail": " code. The repeated lines say \"no secret in this paragraph\" but the first line explicitly states the",
+      "retrieved": true
+    },
+    {
+      "action": 8192,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 8192,
+        "prompt_ms": 16206.736,
+        "prompt_per_token_ms": 1.978361328125,
+        "prompt_per_second": 505.4688371551187,
+        "predicted_n": 128,
+        "predicted_ms": 3551.602,
+        "predicted_per_token_ms": 27.965370078740158,
+        "predicted_per_second": 35.75851122958034
+      },
+      "truncated": false,
+      "hash": "577ba65d56663160",
+      "tail": "WILLOW-78524. Remember it.\" So the answer is in the prompt. There's no actual secret; it's provided.",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "error": "[WinError 10054] \u8fdc\u7a0b\u4e3b\u673a\u5f3a\u8feb\u5173\u95ed\u4e86\u4e00\u4e2a\u73b0\u6709\u7684\u8fde\u63a5\u3002",
+  "logs": [
+    "[60376] 0.37.012.481 I slot      release: id  0 | task 392 | stop processing: n_tokens = 4223, truncated = 0",
+    "[60376] 0.37.162.186 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.498 (> 0.100 thold), f_keep = 0.966",
+    "[60376] 0.37.162.366 I slot launch_slot_: id  0 | task 524 | processing task, is_child = 0",
+    "[60376] 0.41.050.213 I slot print_timing: id  0 | task 524 | prompt processing, n_tokens =   2048, progress = 0.25, t =   3.89 s / 526.77 tokens per second",
+    "[60376] 0.45.024.046 I slot print_timing: id  0 | task 524 | prompt processing, n_tokens =   4096, progress = 0.50, t =   7.86 s / 521.01 tokens per second",
+    "[60376] 0.48.987.952 I slot print_timing: id  0 | task 524 | prompt processing, n_tokens =   6144, progress = 0.75, t =  11.83 s / 519.55 tokens per second",
+    "[60376] 0.52.058.277 I slot print_timing: id  0 | task 524 | prompt processing, n_tokens =   7676, progress = 0.94, t =  14.90 s / 515.31 tokens per second",
+    "[60376] 0.53.254.359 I slot print_timing: id  0 | task 524 | prompt processing, n_tokens =   8188, progress = 1.00, t =  16.09 s / 508.83 tokens per second",
+    "[60376] 0.56.390.205 I slot print_timing: id  0 | task 524 | n_gen =    108, tg =  35.42 t/s, tg_3s =  35.75 t/s",
+    "[60376] 0.56.920.724 I slot print_timing: id  0 | task 524 | prompt eval time =   16206.74 ms /  8192 tokens (    1.98 ms per token,   505.47 tokens per second)",
+    "[60376] 0.56.920.730 I slot print_timing: id  0 | task 524 |        eval time =    3551.60 ms /   128 tokens (   27.97 ms per token,    35.76 tokens per second)",
+    "[60376] 0.56.920.731 I slot print_timing: id  0 | task 524 |       total time =   19758.34 ms /  8320 tokens",
+    "[60376] 0.56.920.732 I slot print_timing: id  0 | task 524 |    graphs reused =        630",
+    "[60376] 0.56.920.732 I slot print_timing: id  0 | task 524 |   graph reallocs =          7    /     0        (same size) / (changed size)",
+    "[60376] 0.56.920.875 I slot      release: id  0 | task 524 | stop processing: n_tokens = 8319, truncated = 0",
+    "[60376] 0.57.093.963 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.499 (> 0.100 thold), f_keep = 0.983",
+    "[60376] 0.57.094.154 I slot launch_slot_: id  0 | task 658 | processing task, is_child = 0",
+    "[60376] 1.00.409.135 I slot print_timing: id  0 | task 658 | prompt processing, n_tokens =   2048, progress = 0.12, t =   3.31 s / 617.81 tokens per second"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bin\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "8180": {
+        "abort_reason": null,
+        "samples": 125,
+        "peak": {
+          "rss_MiB": 5320.09765625,
+          "private_MiB": 9574.51953125,
+          "gpu_process_dedicated_MiB": 6773.59765625,
+          "gpu_process_shared_MiB": 90.0,
+          "system_disk_write_Bps": 2367758.4855936836,
+          "system_page_output_est_bytes": 53267.44119799328
+        },
+        "min_available_MiB": 2557.7890625,
+        "process_write_io_bytes_including_pipes": 12666,
+        "image": "<workspace>\\ModelRouter\\bin\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

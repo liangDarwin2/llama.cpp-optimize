@@ -1,0 +1,78 @@
+{
+  "label": "orig2",
+  "exe": "<workspace>\\ModelRouter\\muse\\llama-server.exe",
+  "ini": "<workspace>\\ModelRouter\\models.ini",
+  "fused": "1",
+  "checks": [
+    {
+      "action": 2048,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 2048,
+        "prompt_ms": 2659.858,
+        "prompt_per_token_ms": 1.2987587890625,
+        "prompt_per_second": 769.9659154736831,
+        "predicted_n": 128,
+        "predicted_ms": 2252.621,
+        "predicted_per_token_ms": 17.737173228346457,
+        "predicted_per_second": 56.37876944235182
+      },
+      "truncated": false,
+      "hash": "eab7b2e5a249a1d3",
+      "tail": "/think>\n\nWILLOW-78524\n\nWILLOW-78524\n</think>\n\nWILLOW-78524\n</think>\n\nWILLOW-78524\n</think>\n\nWILLOW-7",
+      "retrieved": true
+    },
+    {
+      "action": 4096,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 4096,
+        "prompt_ms": 5073.755,
+        "prompt_per_token_ms": 1.238709716796875,
+        "prompt_per_second": 807.2916410035565,
+        "predicted_n": 128,
+        "predicted_ms": 2278.551,
+        "predicted_per_token_ms": 17.941346456692912,
+        "predicted_per_second": 55.7371768286073
+      },
+      "truncated": false,
+      "hash": "cf6788882f66f79f",
+      "tail": "se. Ensure no extra.\n</think>\n\nWILLOW-78524\n\nWILLOW-78524\n</think>\n\nWILLOW-78524\n</think>\n\nWILLOW-78",
+      "retrieved": true
+    }
+  ],
+  "models": [
+    "deepseek-v4.1-flash-1017-distill-qwen-9b",
+    "glm-4.7-flash",
+    "gpt-oss-20b",
+    "inkling-2-mini",
+    "lfm3-1.7b",
+    "llama-3.1-8b-instruct",
+    "muse-glimmer-30b",
+    "qwen3-coder-30b-a3b-instruct",
+    "qwen3.8-27b",
+    "xing4_0-29b"
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\ModelRouter\\bin\\prism\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "1008": {
+        "abort_reason": null,
+        "samples": 31,
+        "peak": {
+          "rss_MiB": 5404.265625,
+          "private_MiB": 8718.16015625,
+          "gpu_process_dedicated_MiB": 7035.6796875,
+          "gpu_process_shared_MiB": 132.0,
+          "system_disk_write_Bps": 61930194.44860224,
+          "system_page_output_est_bytes": 0.0
+        },
+        "min_available_MiB": 2415.296875,
+        "process_write_io_bytes_including_pipes": 5225,
+        "image": "<workspace>\\ModelRouter\\bin\\prism\\llama-server.exe"
+      }
+    },
+    "error": null
+  }
+}

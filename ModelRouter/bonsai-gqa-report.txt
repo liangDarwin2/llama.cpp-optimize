@@ -1,0 +1,37 @@
+2026-11-30 Bonsai 长上下文修复：8be6450
+
+修复：Prism Q4 attention 原先固定使用 ncols1=4,ncols2=2；Bonsai GQA=6 被分成三组读取 K/V。
+恢复原 Prism 的分派：单 query 使用1x8，双 query 使用2x8，已有内核屏蔽多余的两个head位置。
+开关及支持条件不变，仅 Bonsai 预设启用；未修改通用 attention、Inkling 或其他模型配置。
+原有权重精度、65536上下文、Q4_0 K/V、Flash Attention、default reasoning均保持。
+
+同条件单请求冷启动、62000输入token、cache_n=0：
+                         Prefill t/s    Decode t/s    生成token
+旧移植版463fd5f           638.19         32.23         102
+新移植版8be6450           637.44         42.56          93
+原 Prism                 591.64         44.96         102
+新旧移植版decode提升32.1%，prefill基本不变。单次测量，不作统计显著性保证。
+旧/新峰值RSS约1020/1021MiB，专用显存均7196MiB，共享显存均196MiB；测试系统页输出为0。
+进程写I/O约19KB，包含日志管道；没有保存KV/state或权重。系统后台磁盘写入不等于模型写入。
+
+多请求顺序（中文、代码、2K、16K、62K，无prompt缓存命中）：
+新移植版2K：820.83 / 52.04；16K：791.08 / 49.30；62K：561.22 / 33.54。
+原 Prism同顺序62K：582.10 / 45.43。
+因此多请求后62K仍有明显剩余差距，不能宣称已经完全恢复原版速度。
+原 Prism此次监测到约5.1MiB系统页输出（无法归因于模型），没有触发保护。
+用户要求本轮收尾，未继续修改这一剩余问题。
+
+正确性：24/24 CPU/CUDA对照通过，覆盖256/4096/16384/65536 KV，1/2 query及3 query回退，含非连续视图。
+实际中文、代码与2K/16K/62K检索通过，未截断输入。贪心文本因浮点归约顺序改变可不同。
+单算子性能：同24Q/4KV/head256/Q4缓存，62208 KV，目标274.08us，原Prism274.54us。
+表明此Attention算子的剩余差距已消除；不代表完整模型全部算子和多请求行为等价。
+
+交付：ModelRouter/bin 已更新；start-model-router.bat 和 start-bonsai-only.bat 均使用该目录。
+回滚本次：退出服务后运行 start-router-before-gqa-fix.bat，使用 rollback-463fd5f 的冻结二进制和INI。
+不需要覆盖权重或修改系统环境。源Prism仓库只读，未改动。
+
+原始报告（../experiments）：
+prism-q4-gqa8-correctness.json
+bonsai-gqa2-fresh62k.json、bonsai-gqa8-fresh62k.json、bonsai-prism-62k-comparison.json
+bonsai-gqa8-validation.json、bonsai-prism-sequence62k.json
+bonsai-fa-target-perf.json、bonsai-fa-prism-perf.json

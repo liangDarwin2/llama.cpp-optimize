@@ -1,0 +1,35 @@
+2026-11-26: 少量内存检查点修正（覆盖原性能报告中 checkpoints=0 的启动建议）
+
+已把默认Q8、Q4实验配置和通用模型启动器的 --ctx-checkpoints 改为2。
+--cache-ram 0 保持不变；ctx=65536、权重放置、KV精度、batch参数均不变。
+使用已编译引擎的现有检查点实现，不需要重新编译二进制。
+旧启动设置保存在 backups/before-checkpoints-*，最初旧版的完整二进制备份也仍然保留。
+
+实测：chat-cache-cp0 与 chat-cache-cp2，Q8 KV，ctx65536，ub1024，8P核。
+首次输入8227 tokens。关闭检查点时，同样的首轮请求重试、第二轮、第三轮全部cache_n=0。
+开启2个检查点后：
+同一首轮重试：cache_n=8223，只处理4 tokens，prompt时间137ms（原来9522ms）。
+第二轮：cache_n=8223，只处理28 tokens，prompt时间655ms（原来约9532ms）。
+第三轮：cache_n=8247，只处理17 tokens，prompt时间483ms。
+同一第三轮强制cache_prompt=false：重算8264 tokens，prompt时间10302ms。
+第三轮缓存与无缓存对照最终都回答 SILVER-7391。首轮和原样重试也回答一致。
+第二轮在256生成token的测试预算下正文为空，finish_reason=length；这是测试输出预算耗尽，不能宣称本轮完整生成通过。缓存计数和恢复日志仍明确证明上下文复用。
+首个冷请求并没有在一个task内部处理两遍。单独再次POST同一首轮会造成无检查点版本重算。
+
+内存：
+0检查点峰值：RSS4140.78MiB，private commit7974.30MiB，GPU进程专用6133.61MiB。
+2检查点峰值：RSS4409.60MiB，private commit8273.69MiB，GPU进程专用6153.61MiB。
+差值：RSS约269MiB，private commit约299MiB，GPU专用约20MiB；GPU共享均102MiB。
+这是一次8K多轮对照的采样峰值，不是所有对话长度的硬上限。每个长提示检查点日志约88.67MiB，最多保留2个；分配器和复制临时占用使进程增量不等于两份净大小。
+
+存储与限制：
+检查点由 common_prompt_checkpoint::update_tgt 保存在RAM中的 vector，调用 llama_state_seq_get_data_ext。
+未调用slot/save，不指定会话文件，不写专家、KV或检查点到磁盘。
+普通工程脚本、合成测试报告和配置备份会写入工作区；WorkBuddy真实请求的诊断只在有界内存队列中，保存角色/长度/哈希和状态日志，不保存对话正文到文件。
+不修改Windows分页设置，无法保证操作系统在全机内存压力下绝不分页。
+
+另外复现的边界：
+单槽位被一个无关的标题生成请求占用后，原对话再来仍须重算。2个检查点只服务当前槽位，不能替代多会话缓存。
+显式 cache_prompt=false、修改前段system/tools内容，也可能导致无法复用。
+因此不能仅凭前端显示“第一轮”判断服务端只有一个请求。临时18081诊断服务用于观察WorkBuddy实际行为。
+临时代理保持流式响应，后台引擎18084，诊断端点 /_diagnostic 仅绑定127.0.0.1；真实请求概要只在内存中。

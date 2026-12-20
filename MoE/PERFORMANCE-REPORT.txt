@@ -1,0 +1,245 @@
+GLM-4.7-Flash Q2_K / 通用 MoE 交付报告
+2026-11-29
+
+启动：MoE/start-glm-4.7-flash.bat。通用模型选择或拖放：MoE/start-moe.bat。
+新启动文件全部在MoE目录，Inkling原BAT未改动。没有启动任何长期驻留的诊断代理。
+继续使用已实际编译并部署的引擎 ebb6ab984c9a4714deb0061993839fbd80bea78b。
+本轮没有修改内核或模型数学逻辑，也没有必要为已有GLM支持重新编译；优化点为权重分配、微批量和只读映射配置。
+源码仍在 experiments/engine；Windows加载后回收GPU权重只读映射页的通用补丁也用于本模型。
+
+模型与配置：
+GGUF原文件11344720224字节，general.architecture=deepseek2，GLM4.7 Flash MLA布局。
+47层，1个前置dense层，46个MoE层；每层64专家、激活4，另有共享专家。没有减少激活专家或跳层。
+每个MoE层稀疏专家权重约208.5MiB。不能套用Inkling的循环层CPU/GPU分配正则。
+上下文65536，Q8 KV，batch2048，ubatch1024，8个P核线程，--fit on --fit-target 1024。
+--fit-ctx 同时固定65536，不为适配更大的权重暗中降低上下文。
+模型路径和权重量化类型不写死在通用脚本；根据GGUF元数据与张量类型使用正常CPU/CUDA分派。
+--no-host 关闭模型host-buffer路径；不代表完全没有CUDA临时host缓冲。
+--cache-ram 0，--ctx-checkpoints 2。仅需要检查点的架构才创建检查点；普通可回退KV模型可能不产生它。
+API绑定0.0.0.0:18081，GLM别名glm-4.7-flash，沿用OpenAI兼容API和模型chat template。
+
+磁盘保证范围：
+CPU专家通过原GGUF只读mmap读取，GPU部分在显存。加载代码使用GENERIC_READ、PAGE_READONLY、FILE_MAP_READ。
+CPU专家不因显存不足而序列化到新磁盘文件；不引入expert swap、runtime quantization、slot/save或磁盘KV缓存。
+RAM压力大时Windows可丢弃原文件的干净映射页，之后重新读GGUF。没有必要将这些权重回写。
+不能把系统分页、杀毒和其他程序写盘等同于模型权重写回；未修改全局环境、分页文件、注册表或驱动。
+推理启动脚本不重定向日志到磁盘；合成benchmark报告在测试结束时保存一次。
+
+性能迭代：
+ub256初始方案warm 2K Prefill约222t/s；ub512约543t/s；ub1024+no-host约756t/s，8K约773t/s。
+自动适配会随可用显存与缓冲需求调整CPU/GPU放置，因此这些是整套配置比较，不能单独把全部收益归给某一个参数。
+ub1024短测GPU权重3745.44MiB，Q8 MLA KV1797.77MiB，GPU计算缓冲397.02MiB，host临时缓冲160.03MiB。
+这些数字是某次适配结果，不保证每次启动得到完全相同的权重分配。
+输入越长，全局注意力计算量增加，Prefill和Decode都下降；以完整长输入测量为准。
+首个512请求含冷启动/模型页读取/内核预热开销，不能与后续warm请求混合声称固定速度。
+所有吞吐测试cache_prompt=false，cache_n=0，没有用提示词缓存命中提高Prefill成绩。
+每请求decode32tokens，未计算统计置信区间。整卡显存每0.5s采样，含桌面和其他程序，不等于精确瞬时峰值。
+
+原始实测（pp/tg单位tokens/s；GPU_total/RSS单位MiB）：
+glm-q8-auto-u256, input=512, cache=0, pp=52.60, tg=20.65, GPU_total_MiB=7626, RSS_MiB=5704, min_system_available_MiB=261
+glm-q8-auto-u256, input=2048, cache=0, pp=222.31, tg=28.17, GPU_total_MiB=7594, RSS_MiB=6067, min_system_available_MiB=34
+glm-q8-auto-u512, input=512, cache=0, pp=76.96, tg=26.87, GPU_total_MiB=7514, RSS_MiB=6921, min_system_available_MiB=45
+glm-q8-auto-u512, input=2048, cache=0, pp=542.67, tg=36.72, GPU_total_MiB=7410, RSS_MiB=7208, min_system_available_MiB=306
+glm-q8-auto-u512, input=8192, cache=0, pp=532.78, tg=33.77, GPU_total_MiB=7406, RSS_MiB=7356, min_system_available_MiB=65
+glm-q8-auto-u1024-pageable, input=512, cache=0, pp=77.55, tg=32.31, GPU_total_MiB=7358, RSS_MiB=7200, min_system_available_MiB=114
+glm-q8-auto-u1024-pageable, input=2048, cache=0, pp=755.51, tg=34.67, GPU_total_MiB=7357, RSS_MiB=7503, min_system_available_MiB=42
+glm-q8-auto-u1024-pageable, input=8192, cache=0, pp=773.30, tg=30.27, GPU_total_MiB=7378, RSS_MiB=7518, min_system_available_MiB=139
+glm-q8-auto-u1024-long, input=512, cache=0, pp=54.05, tg=19.30, GPU_total_MiB=7433, RSS_MiB=7200, min_system_available_MiB=1064
+glm-q8-auto-u1024-long, input=16384, cache=0, pp=652.55, tg=29.71, GPU_total_MiB=7701, RSS_MiB=7689, min_system_available_MiB=645
+glm-q8-auto-u1024-long, input=32768, cache=0, pp=498.43, tg=23.31, GPU_total_MiB=7527, RSS_MiB=7729, min_system_available_MiB=631
+glm-q8-auto-u1024-long, input=64512, cache=0, pp=333.95, tg=17.59, GPU_total_MiB=7722, RSS_MiB=7739, min_system_available_MiB=374
+
+内存限制：
+本机16GB RAM，测试期间空闲物理内存一度低于100MiB；允许重读原GGUF并不代表完全消除RAM压力。
+RSS约7GiB以上，其他进程、驱动与系统也消耗RAM。性能会随其他程序占用和文件缓存冷热而波动。
+权重映射是干净文件页，因此可重读，但不承诺整个Windows零分页或零写盘。
+测试通过只覆盖本次状态，不保证同时再开大型应用仍能保持同样表现。
+
+功能和多轮缓存实测：
+{
+  "functional": [
+    {
+      "name": "arithmetic",
+      "answer": "42",
+      "passed": true,
+      "usage": {
+        "completion_tokens": 2,
+        "prompt_tokens": 17,
+        "total_tokens": 19,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "wall_seconds": 2.0711265000281855
+    },
+    {
+      "name": "chinese",
+      "answer": "早上好",
+      "passed": true,
+      "usage": {
+        "completion_tokens": 3,
+        "prompt_tokens": 19,
+        "total_tokens": 22,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "wall_seconds": 1.1538323999848217
+    },
+    {
+      "name": "code",
+      "answer": "Here is a simple Python function that returns the square of a number `x`:\n\n```python\ndef square(x):\n    return x ** 2\n```\n\n**Explanation:**\n1.  **`def square(x):`**: This defines a function named `square` that takes one argument, `x`.\n2.  **`return x ** 2`**: This calculates the square of `x` (multiplying `x` by itself) and returns the result.",
+      "passed": true,
+      "usage": {
+        "completion_tokens": 99,
+        "prompt_tokens": 16,
+        "total_tokens": 115,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "wall_seconds": 5.531961100001354
+    },
+    {
+      "name": "long_retrieval",
+      "answer": "SILVER-7391",
+      "passed": true,
+      "usage": {
+        "completion_tokens": 8,
+        "prompt_tokens": 63038,
+        "total_tokens": 63046,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "wall_seconds": 180.26584190002177
+    }
+  ],
+  "chat_cache": [
+    {
+      "name": "first_cold",
+      "timings": {
+        "cache_n": 2,
+        "prompt_n": 8216,
+        "prompt_ms": 9390.246,
+        "prompt_per_token_ms": 1.1429218597857838,
+        "prompt_per_second": 874.9504539071714,
+        "predicted_n": 8,
+        "predicted_ms": 194.132,
+        "predicted_per_token_ms": 27.73314285714286,
+        "predicted_per_second": 36.05793995837883
+      },
+      "answer": "SILVER-7391",
+      "finish_reason": "stop"
+    },
+    {
+      "name": "same_first_retry",
+      "timings": {
+        "cache_n": 8217,
+        "prompt_n": 1,
+        "prompt_ms": 26.726,
+        "prompt_per_token_ms": 26.726,
+        "prompt_per_second": 37.416747736286766,
+        "predicted_n": 8,
+        "predicted_ms": 189.645,
+        "predicted_per_token_ms": 27.092142857142857,
+        "predicted_per_second": 36.91107068470036
+      },
+      "answer": "SILVER-7391",
+      "finish_reason": "stop"
+    },
+    {
+      "name": "second_turn_no_reasoning",
+      "timings": {
+        "cache_n": 8225,
+        "prompt_n": 15,
+        "prompt_ms": 144.083,
+        "prompt_per_token_ms": 9.605533333333334,
+        "prompt_per_second": 104.10666074415441,
+        "predicted_n": 8,
+        "predicted_ms": 204.729,
+        "predicted_per_token_ms": 29.247000000000003,
+        "predicted_per_second": 34.19154101275344
+      },
+      "answer": "SILVER-7391",
+      "finish_reason": "stop"
+    },
+    {
+      "name": "third_turn",
+      "timings": {
+        "cache_n": 8247,
+        "prompt_n": 9,
+        "prompt_ms": 115.529,
+        "prompt_per_token_ms": 12.836555555555556,
+        "prompt_per_second": 77.90251798249791,
+        "predicted_n": 8,
+        "predicted_ms": 200.039,
+        "predicted_per_token_ms": 28.576999999999998,
+        "predicted_per_second": 34.99317633061553
+      },
+      "answer": "SILVER-7391",
+      "finish_reason": "stop"
+    },
+    {
+      "name": "third_turn_uncached_control",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 8256,
+        "prompt_ms": 9766.968,
+        "prompt_per_token_ms": 1.183014534883721,
+        "prompt_per_second": 845.2981518931974,
+        "predicted_n": 8,
+        "predicted_ms": 198.232,
+        "predicted_per_token_ms": 28.318857142857144,
+        "predicted_per_second": 35.31215948989063
+      },
+      "answer": "SILVER-7391",
+      "finish_reason": "stop"
+    },
+    {
+      "name": "title_helper",
+      "timings": {
+        "cache_n": 2,
+        "prompt_n": 15,
+        "prompt_ms": 136.674,
+        "prompt_per_token_ms": 9.111600000000001,
+        "prompt_per_second": 109.75020852539619,
+        "predicted_n": 5,
+        "predicted_ms": 102.886,
+        "predicted_per_token_ms": 25.7215,
+        "predicted_per_second": 38.87798145520285
+      },
+      "answer": "**The Cipher**",
+      "finish_reason": "stop"
+    },
+    {
+      "name": "first_after_unrelated_task",
+      "timings": {
+        "cache_n": 2,
+        "prompt_n": 8216,
+        "prompt_ms": 9382.929,
+        "prompt_per_token_ms": 1.1420312804284323,
+        "prompt_per_second": 875.632758171782,
+        "predicted_n": 8,
+        "predicted_ms": 192.738,
+        "predicted_per_token_ms": 27.534,
+        "predicted_per_second": 36.318733202585896
+      },
+      "answer": "SILVER-7391",
+      "finish_reason": "stop"
+    }
+  ],
+  "cache_test_memory_peaks": {
+    "rss_MiB": 7702.34765625,
+    "private_MiB": 7484.44140625,
+    "gpu_process_dedicated_MiB": 6171.88671875,
+    "gpu_process_shared_MiB": 240.0
+  }
+}
+
+GPT-OSS 20B：
+当前引擎 src/models/openai-moe.cpp 包含24层20B模型识别，CUDA和CPU均有MXFP4实现。
+本机没有GPT-OSS GGUF，因此仅确认源码与编译功能路径存在，不宣称已完成其模型加载、质量、吞吐或64K内存测试。
+下载后可以用通用BAT选择它；失败会显示错误，不自动降低精度/上下文，也不自动创建磁盘交换文件。
+新GGUF类型或未来架构仍可能需要升级引擎。更大模型不保证与GLM相同的内存占用和速度。
+回退：本轮只新增MoE启动目录与测试辅助脚本，根目录原Inkling BAT和二进制保留。

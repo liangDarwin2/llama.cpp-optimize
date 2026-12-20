@@ -1,0 +1,98 @@
+{
+  "label": "sched-edge15",
+  "checks": [
+    {
+      "action": "short",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 11,
+        "prompt_ms": 853.299,
+        "prompt_per_token_ms": 77.57263636363636,
+        "prompt_per_second": 12.89114366710848,
+        "predicted_n": 6,
+        "predicted_ms": 576.861,
+        "predicted_per_token_ms": 115.37219999999999,
+        "predicted_per_second": 8.667599300351386
+      },
+      "hash": "f0b2610639c4c1d3"
+    },
+    {
+      "action": "cross",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 250,
+        "prompt_ms": 711.929,
+        "prompt_per_token_ms": 2.8477159999999997,
+        "prompt_per_second": 351.15861272683094,
+        "predicted_n": 32,
+        "predicted_ms": 3638.891,
+        "predicted_per_token_ms": 117.38358064516129,
+        "predicted_per_second": 8.51907902709919,
+        "draft_n": 7,
+        "draft_n_accepted": 0
+      },
+      "hash": "1615b94d71740184"
+    },
+    {
+      "action": "again",
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 11,
+        "prompt_ms": 817.826,
+        "prompt_per_token_ms": 74.34781818181818,
+        "prompt_per_second": 13.450293827782438,
+        "predicted_n": 6,
+        "predicted_ms": 565.41,
+        "predicted_per_token_ms": 113.082,
+        "predicted_per_second": 8.843140376010329
+      },
+      "hash": "f0b2610639c4c1d3"
+    }
+  ],
+  "guard": {
+    "expected_image": "<workspace>\\experiments\\tmph6zpo3kt\\muse\\llama-server.exe",
+    "max_live_children": 1,
+    "children": {
+      "26364": {
+        "abort_reason": null,
+        "samples": 29,
+        "peak": {
+          "rss_MiB": 3993.66015625,
+          "private_MiB": 8344.87109375,
+          "gpu_process_dedicated_MiB": 7277.76953125,
+          "gpu_process_shared_MiB": 176.0,
+          "system_disk_write_Bps": 875652.2357630989,
+          "system_page_output_est_bytes": 0.0
+        },
+        "min_available_MiB": 4028.140625,
+        "process_write_io_bytes_including_pipes": 8410,
+        "image": "<workspace>\\experiments\\tmph6zpo3kt\\muse\\llama-server.exe"
+      }
+    },
+    "error": null
+  },
+  "cosines": [
+    0.99998188,
+    0.99998138,
+    0.99998466,
+    0.99998657,
+    0.99998388,
+    0.99999626,
+    0.99999812,
+    0.99999504,
+    0.99999501,
+    0.99999857,
+    0.99999867,
+    0.99998188,
+    0.99998138,
+    0.99998466,
+    0.99998657,
+    0.99998388
+  ],
+  "events": [
+    "[56744] muse check: n_kv=256, layers=13, n_swa=0, trans=0, backend=CUDA0, enabled=yes",
+    "[56744] muse check: staged 159744 rows",
+    "[56744] muse check: returned space to KV",
+    "[56744] muse check: staged 159744 rows"
+  ]
+}

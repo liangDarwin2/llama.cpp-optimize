@@ -1,0 +1,442 @@
+From ab90e971e1d9e8769a11b57eb4bf403cab2b8d54 Mon Sep 17 00:00:00 2001
+From: Daniel Han <danielhanchen@gmail.com>
+Date: Sat, 21 Nov 2026 02:57:26 -0800
+Subject: [PATCH 1/2] inkling2_loop: also load the earlier looped inkling2
+ layout
+
+An inkling2 file with inkling2.num_loops stores one block per visit, the
+loop keys under inkling2.loop.core_start/core_end and inkling2.num_loops,
+the controls as blk.N.loop_{attn,k,v,mlp}_{down,gain,forget}, and the
+message queries of all core layers in loop_res_query and
+loop_kv_res_query. Load it as inkling2_loop: fold the per-visit
+parameters back to the physical layers, read the controls under their
+old names, and build each core layer's message query in the graph from
+the two global queries. Non-looped inkling2 files are unchanged.
+
+test-llama-archs: add a looped inkling2 config.
+---
+ src/llama-arch.cpp           | 30 ++++++++++++
+ src/llama-arch.h             | 16 +++++++
+ src/llama-model.cpp          |  5 ++
+ src/models/inkling2-loop.cpp | 91 +++++++++++++++++++++++++++++++-----
+ src/models/models.h          |  7 +++
+ tests/test-llama-archs.cpp   | 37 +++++++++++----
+ 6 files changed, 166 insertions(+), 20 deletions(-)
+
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index 3cda4f7fb725..3da693d37284 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -291,6 +291,8 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+     { LLM_KV_LOOP_COUNT,                        "%s.loop.count"                        },
+     { LLM_KV_LOOP_GATE_RANK,                    "%s.loop.gate_rank"                    },
+     { LLM_KV_LOOP_VARYING,                      "%s.loop.varying"                      },
++    { LLM_KV_LOOP_CORE_START,                   "%s.loop.core_start"                   },
++    { LLM_KV_LOOP_CORE_END,                     "%s.loop.core_end"                     },
+     { LLM_KV_METIS_PASS_COUNT,                  "%s.metis.pass_count"                  },
+     { LLM_KV_METIS_MEMORY_LENGTH,               "%s.metis.memory_length"               },
+     { LLM_KV_METIS_ROUTE_LENGTH,                "%s.metis.route_length"                },
+@@ -610,6 +612,20 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
+     { LLM_TENSOR_LOOP_FFN_CTRL_DOWN,                     "blk.%d.loop_ffn_ctrl_down" },
+     { LLM_TENSOR_LOOP_FFN_CTRL_GAIN,                     "blk.%d.loop_ffn_ctrl_gain" },
+     { LLM_TENSOR_LOOP_FFN_CTRL_FORGET,                   "blk.%d.loop_ffn_ctrl_forget" },
++    { LLM_TENSOR_LOOP_RES_QUERY,                         "loop_res_query" },
++    { LLM_TENSOR_LOOP_KV_RES_QUERY,                      "loop_kv_res_query" },
++    { LLM_TENSOR_LOOP_ATTN_DOWN,                         "blk.%d.loop_attn_down" },
++    { LLM_TENSOR_LOOP_ATTN_GAIN,                         "blk.%d.loop_attn_gain" },
++    { LLM_TENSOR_LOOP_ATTN_FORGET,                       "blk.%d.loop_attn_forget" },
++    { LLM_TENSOR_LOOP_K_DOWN,                            "blk.%d.loop_k_down" },
++    { LLM_TENSOR_LOOP_K_GAIN,                            "blk.%d.loop_k_gain" },
++    { LLM_TENSOR_LOOP_K_FORGET,                          "blk.%d.loop_k_forget" },
++    { LLM_TENSOR_LOOP_V_DOWN,                            "blk.%d.loop_v_down" },
++    { LLM_TENSOR_LOOP_V_GAIN,                            "blk.%d.loop_v_gain" },
++    { LLM_TENSOR_LOOP_V_FORGET,                          "blk.%d.loop_v_forget" },
++    { LLM_TENSOR_LOOP_MLP_DOWN,                          "blk.%d.loop_mlp_down" },
++    { LLM_TENSOR_LOOP_MLP_GAIN,                          "blk.%d.loop_mlp_gain" },
++    { LLM_TENSOR_LOOP_MLP_FORGET,                        "blk.%d.loop_mlp_forget" },
+     { LLM_TENSOR_STREAM_EMBD,                            "stream_embd" },
+     { LLM_TENSOR_DEPTH_MEM_STATE_WRITE,                  "depth_mem_state_write" },
+     { LLM_TENSOR_DEPTH_MEM_META_WRITE,                   "depth_mem_meta_write" },
+@@ -1294,6 +1310,20 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
+     {LLM_TENSOR_LOOP_FFN_CTRL_DOWN,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_LOOP_FFN_CTRL_GAIN,         {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_LOOP_FFN_CTRL_FORGET,       {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_RES_QUERY,             {LLM_TENSOR_LAYER_OUTPUT, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_KV_RES_QUERY,          {LLM_TENSOR_LAYER_OUTPUT, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_ATTN_DOWN,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_ATTN_GAIN,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_ATTN_FORGET,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_K_DOWN,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_K_GAIN,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_K_FORGET,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_V_DOWN,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_V_GAIN,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_V_FORGET,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_MLP_DOWN,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_MLP_GAIN,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
++    {LLM_TENSOR_LOOP_MLP_FORGET,            {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_STREAM_EMBD,                {LLM_TENSOR_LAYER_OUTPUT, GGML_OP_ADD}},
+     {LLM_TENSOR_DEPTH_MEM_STATE_WRITE,      {LLM_TENSOR_LAYER_OUTPUT, GGML_OP_MUL_MAT}},
+     {LLM_TENSOR_DEPTH_MEM_META_WRITE,       {LLM_TENSOR_LAYER_OUTPUT, GGML_OP_MUL_MAT}},
+diff --git a/src/llama-arch.h b/src/llama-arch.h
+index 1ac22ecee67c..4756ebab45b6 100644
+--- a/src/llama-arch.h
++++ b/src/llama-arch.h
+@@ -295,6 +295,8 @@ enum llm_kv {
+     LLM_KV_LOOP_COUNT,
+     LLM_KV_LOOP_GATE_RANK,
+     LLM_KV_LOOP_VARYING,
++    LLM_KV_LOOP_CORE_START,
++    LLM_KV_LOOP_CORE_END,
+     LLM_KV_METIS_PASS_COUNT,
+     LLM_KV_METIS_MEMORY_LENGTH,
+     LLM_KV_METIS_ROUTE_LENGTH,
+@@ -629,6 +631,20 @@ enum llm_tensor {
+     LLM_TENSOR_LOOP_FFN_CTRL_DOWN,
+     LLM_TENSOR_LOOP_FFN_CTRL_GAIN,
+     LLM_TENSOR_LOOP_FFN_CTRL_FORGET,
++    LLM_TENSOR_LOOP_RES_QUERY,
++    LLM_TENSOR_LOOP_KV_RES_QUERY,
++    LLM_TENSOR_LOOP_ATTN_DOWN,
++    LLM_TENSOR_LOOP_ATTN_GAIN,
++    LLM_TENSOR_LOOP_ATTN_FORGET,
++    LLM_TENSOR_LOOP_K_DOWN,
++    LLM_TENSOR_LOOP_K_GAIN,
++    LLM_TENSOR_LOOP_K_FORGET,
++    LLM_TENSOR_LOOP_V_DOWN,
++    LLM_TENSOR_LOOP_V_GAIN,
++    LLM_TENSOR_LOOP_V_FORGET,
++    LLM_TENSOR_LOOP_MLP_DOWN,
++    LLM_TENSOR_LOOP_MLP_GAIN,
++    LLM_TENSOR_LOOP_MLP_FORGET,
+     LLM_TENSOR_STREAM_EMBD,
+     LLM_TENSOR_DEPTH_MEM_STATE_WRITE,
+     LLM_TENSOR_DEPTH_MEM_META_WRITE,
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 4c77f6f68f70..0a70580f7f1b 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -423,6 +423,11 @@ llama_model * llama_model_create(llama_model_loader & ml, const llama_model_para
+         throw std::runtime_error("unknown model architecture: '" + ml.get_arch_name() + "'");
+     }
+ 
++    // the earlier looped Inkling 2 layout is stored as inkling2 with one block per visit, load it as inkling2_loop
++    if (arch == LLM_ARCH_INKLING2 && gguf_find_key(ml.metadata, ml.llm_kv(LLM_KV_NUM_LOOPS).c_str()) >= 0) {
++        arch = LLM_ARCH_INKLING2_LOOP;
++    }
++
+     return llama_model_create(arch, params);
+ }
+ 
+diff --git a/src/models/inkling2-loop.cpp b/src/models/inkling2-loop.cpp
+index 0de66baeec3c..f3deaef29825 100644
+--- a/src/models/inkling2-loop.cpp
++++ b/src/models/inkling2-loop.cpp
+@@ -4,14 +4,58 @@ int llama_model_inkling2_loop::layer_phys(int il) const {
+     return il < n_phys ? il : core_start + (il - n_phys) % (core_end - core_start);
+ }
+ 
++// the earlier layout (arch inkling2) stores one block per visit: the prelude, every pass over the core, then the coda;
++// fold the per-visit parameters back to the physical layers, the slot expansion below recreates the passes
++void llama_model_inkling2_loop::load_legacy_hparams() {
++    const uint64_t n_visit = hparams.n_layer();
++    const uint64_t n_core  = core_end > core_start ? core_end - core_start : 0;
++    const uint64_t n_extra = n_passes > 1 ? (uint64_t) (n_passes - 1)*n_core : 0;
++    if (!n_extra || core_end + n_extra > n_visit || hparams.n_layer_nextn) {
++        throw std::runtime_error(format("inkling2: invalid looped layout, core [%u, %u) with %u passes for %u blocks",
++                core_start, core_end, n_passes, (uint32_t) n_visit));
++    }
++
++    auto fold = [&](auto & arr) {
++        for (uint64_t v = core_start; v < n_visit; ++v) {
++            const uint64_t p = v < core_end + n_extra ? core_start + (v - core_start) % n_core : v - n_extra;
++            if (v < core_end + n_extra) {
++                if (arr[v] != arr[p]) {
++                    throw std::runtime_error(format("inkling2: looped layout block %u differs from its core layer %u",
++                            (uint32_t) v, (uint32_t) p));
++                }
++            } else {
++                arr[p] = arr[v];
++            }
++        }
++    };
++    fold(hparams.n_head_arr);
++    fold(hparams.n_head_kv_arr);
++    fold(hparams.n_ff_arr);
++    fold(hparams.n_ff_exp_arr);
++    fold(hparams.n_expert_used_arr);
++    fold(hparams.is_swa_impl);
++    fold(hparams.is_recr_impl);
++
++    hparams.n_layer_all -= n_extra;
++}
++
+ void llama_model_inkling2_loop::load_arch_hparams(llama_model_loader & ml) {
+     llama_model_inkling2::load_arch_hparams(ml);
+ 
+-    ml.get_key(LLM_KV_LOOP_START,     core_start);
+-    ml.get_key(LLM_KV_LOOP_END,       core_end);
+-    ml.get_key(LLM_KV_LOOP_COUNT,     n_passes);
+-    ml.get_key(LLM_KV_LOOP_GATE_RANK, gate_rank);
+-    ml.get_key(LLM_KV_LOOP_VARYING,   varying, false);
++    legacy = ml.get_arch() == LLM_ARCH_INKLING2;
++    if (legacy) {
++        ml.get_key(LLM_KV_LOOP_CORE_START, core_start);
++        ml.get_key(LLM_KV_LOOP_CORE_END,   core_end);
++        ml.get_key(LLM_KV_NUM_LOOPS,       n_passes);
++        ml.get_key(LLM_KV_LOOP_GATE_RANK,  gate_rank);
++        load_legacy_hparams();
++    } else {
++        ml.get_key(LLM_KV_LOOP_START,     core_start);
++        ml.get_key(LLM_KV_LOOP_END,       core_end);
++        ml.get_key(LLM_KV_LOOP_COUNT,     n_passes);
++        ml.get_key(LLM_KV_LOOP_GATE_RANK, gate_rank);
++        ml.get_key(LLM_KV_LOOP_VARYING,   varying, false);
++    }
+ 
+     n_phys = hparams.n_layer();
+     const uint32_t block = hparams.attn_res_block_size;
+@@ -49,15 +93,28 @@ void llama_model_inkling2_loop::load_arch_tensors(llama_model_loader & ml) {
+     const llm_tensor gain[LOOP_CTRL_COUNT]   = { LLM_TENSOR_LOOP_Q_CTRL_GAIN,   LLM_TENSOR_LOOP_K_CTRL_GAIN,   LLM_TENSOR_LOOP_V_CTRL_GAIN,   LLM_TENSOR_LOOP_FFN_CTRL_GAIN   };
+     const llm_tensor forget[LOOP_CTRL_COUNT] = { LLM_TENSOR_LOOP_Q_CTRL_FORGET, LLM_TENSOR_LOOP_K_CTRL_FORGET, LLM_TENSOR_LOOP_V_CTRL_FORGET, LLM_TENSOR_LOOP_FFN_CTRL_FORGET };
+ 
+-    loop_layers.resize(core_end - core_start);
++    // the legacy layout names the q and ffn controls after attn and mlp, and keeps all message queries in two tensors
++    const llm_tensor legacy_down[LOOP_CTRL_COUNT]   = { LLM_TENSOR_LOOP_ATTN_DOWN,   LLM_TENSOR_LOOP_K_DOWN,   LLM_TENSOR_LOOP_V_DOWN,   LLM_TENSOR_LOOP_MLP_DOWN   };
++    const llm_tensor legacy_gain[LOOP_CTRL_COUNT]   = { LLM_TENSOR_LOOP_ATTN_GAIN,   LLM_TENSOR_LOOP_K_GAIN,   LLM_TENSOR_LOOP_V_GAIN,   LLM_TENSOR_LOOP_MLP_GAIN   };
++    const llm_tensor legacy_forget[LOOP_CTRL_COUNT] = { LLM_TENSOR_LOOP_ATTN_FORGET, LLM_TENSOR_LOOP_K_FORGET, LLM_TENSOR_LOOP_V_FORGET, LLM_TENSOR_LOOP_MLP_FORGET };
++
++    const int64_t n_core = core_end - core_start;
++    if (legacy) {
++        legacy_res_query    = create_tensor(tn(LLM_TENSOR_LOOP_RES_QUERY,    "weight"), {n_embd, 2*n_core}, 0);
++        legacy_kv_res_query = create_tensor(tn(LLM_TENSOR_LOOP_KV_RES_QUERY, "weight"), {n_embd, 2*n_core}, 0);
++    }
++
++    loop_layers.resize(n_core);
+     for (uint32_t il = core_start; il < core_end; ++il) {
+         auto & l = loop_layers[il - core_start];
+-        // the q, k, v and ffn message queries
+-        l.msg_query = create_tensor(tn(LLM_TENSOR_LOOP_MSG_QUERY, "weight", il), {n_embd, LOOP_CTRL_COUNT}, 0);
++        // the q, k, v and ffn message queries, built in the graph for the legacy layout
++        if (!legacy) {
++            l.msg_query = create_tensor(tn(LLM_TENSOR_LOOP_MSG_QUERY, "weight", il), {n_embd, LOOP_CTRL_COUNT}, 0);
++        }
+         for (int c = 0; c < LOOP_CTRL_COUNT; ++c) {
+-            l.ctrl_down[c]   = create_tensor(tn(down[c],   "weight", il), {2*n_embd, rank}, 0);
+-            l.ctrl_gain[c]   = create_tensor(tn(gain[c],   "weight", il), {rank, n_embd}, 0);
+-            l.ctrl_forget[c] = create_tensor(tn(forget[c], "weight", il), {rank, n_embd}, 0);
++            l.ctrl_down[c]   = create_tensor(tn(legacy ? legacy_down[c]   : down[c],   "weight", il), {2*n_embd, rank}, 0);
++            l.ctrl_gain[c]   = create_tensor(tn(legacy ? legacy_gain[c]   : gain[c],   "weight", il), {rank, n_embd}, 0);
++            l.ctrl_forget[c] = create_tensor(tn(legacy ? legacy_forget[c] : forget[c], "weight", il), {rank, n_embd}, 0);
+         }
+     }
+ 
+@@ -67,6 +124,16 @@ void llama_model_inkling2_loop::load_arch_tensors(llama_model_loader & ml) {
+     }
+ }
+ 
++// legacy layout: the message queries of core layer i are rows [res[2i], kv[2i], kv[2i+1], res[2i+1]] (q, k, v, ffn)
++ggml_tensor * llama_model_inkling2_loop::graph::legacy_query(int i) const {
++    const auto & m = static_cast<const llama_model_inkling2_loop &>(model);
++    auto row = [&](ggml_tensor * t, int r, int n) {
++        return ggml_view_2d(ctx0, t, t->ne[0], n, t->nb[1], r*t->nb[1]);
++    };
++    auto * q = ggml_concat(ctx0, row(m.legacy_res_query, 2*i, 1), row(m.legacy_kv_res_query, 2*i, 2), 1);
++    return ggml_concat(ctx0, q, row(m.legacy_res_query, 2*i + 1, 1), 1);
++}
++
+ std::unique_ptr<llm_graph_context> llama_model_inkling2_loop::build_arch_graph(const llm_graph_params & params) const {
+     return std::make_unique<graph>(params);
+ }
+@@ -102,7 +169,7 @@ llama_model_inkling2_loop::graph::graph(const llm_graph_params & params) : llama
+                 continue;
+             }
+             const auto & loop = m.loop_layers[ip - start];
+-            cur = build_layer(il, ip, cur, blocks, mix(bank, bank_out, loop.msg_query), &loop);
++            cur = build_layer(il, ip, cur, blocks, mix(bank, bank_out, loop.msg_query ? loop.msg_query : legacy_query(ip - start)), &loop);
+         }
+     }
+ 
+diff --git a/src/models/models.h b/src/models/models.h
+index 636afeae9805..0d2afd78e70b 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -2550,6 +2550,7 @@ struct llama_model_inkling2_loop : public llama_model_inkling2 {
+ 
+     int n_layer_phys() const override { return n_phys; }
+     int layer_phys(int il) const;
++    void load_legacy_hparams();
+ 
+     int      n_phys     = 0;
+     uint32_t core_start = 0;
+@@ -2557,12 +2558,18 @@ struct llama_model_inkling2_loop : public llama_model_inkling2 {
+     uint32_t n_passes   = 0;
+     uint32_t gate_rank  = 0;
+     bool     varying    = false; // trained for a varying number of passes
++    bool     legacy     = false; // earlier inkling2 looped layout, one block per visit
+ 
+     // indexed by physical layer - core_start
+     std::vector<loop_layer> loop_layers;
+ 
++    // legacy layout: the message queries of all core layers, {n_embd, 2*(core_end - core_start)} each
++    ggml_tensor * legacy_res_query    = nullptr;
++    ggml_tensor * legacy_kv_res_query = nullptr;
++
+     struct graph : public llama_model_inkling2::graph {
+         graph(const llm_graph_params & params);
++        ggml_tensor * legacy_query(int i) const;
+     };
+ 
+     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index 6faa8843decd..81a1c9e2150d 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -247,7 +247,8 @@ struct kv_writer {
+     }
+ };
+ 
+-static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const uint32_t n_layer_min = 0) {
++// looped: an inkling2 file in the earlier looped layout (one block per visit), loaded as inkling2_loop
++static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const uint32_t n_layer_min = 0, const bool looped = false) {
+     gguf_context_ptr ret(gguf_init_empty());
+     kv_writer ms(arch, ret.get());
+     const uint32_t n_ctx = 256;
+@@ -330,7 +331,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const
+         n_embd  = 128;
+         n_head  = 4;
+         n_ff    = 24;
+-        n_layer = 3;
++        n_layer = looped ? 4 : 3; // looped: prelude, two visits of the core, coda
+     }
+ 
+     uint32_t n_head_kv = n_head;
+@@ -719,6 +720,12 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const
+             ms.add_kv(LLM_KV_LOOP_COUNT,     uint32_t(2));
+             ms.add_kv(LLM_KV_LOOP_GATE_RANK, uint32_t(8));
+             ms.add_kv(LLM_KV_LOOP_VARYING,   false);
++        } else if (looped) {
++            // the same model in the earlier layout, the second visit of the core is stored as block 2
++            ms.add_kv(LLM_KV_LOOP_CORE_START, uint32_t(1));
++            ms.add_kv(LLM_KV_LOOP_CORE_END,   uint32_t(2));
++            ms.add_kv(LLM_KV_NUM_LOOPS,       uint32_t(2));
++            ms.add_kv(LLM_KV_LOOP_GATE_RANK,  uint32_t(8));
+         }
+         ms.add_kv(LLM_KV_SHORTCONV_L_CACHE,           uint32_t(4));
+         ms.add_kv(LLM_KV_VOCAB_SIZE,                  n_vocab + 2);
+@@ -731,7 +738,8 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const
+         ms.add_kv(LLM_KV_EXPERT_USED_COUNT,           uint32_t(2));
+         std::vector<bool> pattern(n_layer);
+         for (uint32_t i = 0; i < n_layer; ++i) {
+-            pattern[i] = i % 2 == 0;
++            const uint32_t phys = looped && i >= 2 ? i - 1 : i;
++            pattern[i] = phys % 2 == 0;
+         }
+         std::vector<uint8_t> values(pattern.begin(), pattern.end());
+         gguf_set_arr_data(ret.get(), llama_arch_kv_name(arch, LLM_KV_ATTENTION_SLIDING_WINDOW_PATTERN).c_str(), GGUF_TYPE_BOOL, values.data(), values.size());
+@@ -837,7 +845,7 @@ static gguf_context_ptr get_gguf_ctx(const llm_arch arch, const bool moe, const
+     ms.add_kv(LLM_KV_SHORTCONV_L_CACHE,           uint32_t(3));
+     ms.add_kv(LLM_KV_RESIDUAL_SCALE,              3.5565588200778455f);
+     // the inkling2_loop core boundaries must be multiples of the block size
+-    ms.add_kv(LLM_KV_ATTN_RES_BLOCK_SIZE,         uint32_t(arch == LLM_ARCH_INKLING2_LOOP ? 1 : 12));
++    ms.add_kv(LLM_KV_ATTN_RES_BLOCK_SIZE,         uint32_t(arch == LLM_ARCH_INKLING2_LOOP || looped ? 1 : 12));
+     ms.add_kv(LLM_KV_ACTIVATION_SITU_BETA,        4.0f);
+     ms.add_kv(LLM_KV_ACTIVATION_SITU_LINEAR_BETA, 25.0f);
+     ms.add_kv(LLM_KV_KDA_GATE_LOWER_BOUND,        -5.0f);
+@@ -1427,15 +1435,20 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
+         }
+ 
+         const bool encode = arch == LLM_ARCH_T5 || arch == LLM_ARCH_DREAM || arch == LLM_ARCH_LLADA || arch == LLM_ARCH_LLADA_MOE || arch == LLM_ARCH_RND1;
+-        for (bool moe : {false, true}) {
++        for (int cfg = 0; cfg < 3; ++cfg) {
++            const bool moe    = cfg > 0;
++            const bool looped = cfg == 2;
+             if (moe && !moe_implemented(arch)) {
+                 continue;
+             }
+             if (!moe && moe_mandatory(arch)) {
+                 continue;
+             }
+-            const std::string config_name = moe ? "MoE" : "Dense";
+-            gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, moe);
++            if (looped && arch != LLM_ARCH_INKLING2) {
++                continue;
++            }
++            const std::string config_name = looped ? "Looped" : moe ? "MoE" : "Dense";
++            gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, moe, 0, looped);
+             if (arch == LLM_ARCH_BAILINGMOE3) {
+                 GGML_ASSERT(gguf_remove_key(gguf_ctx.get(), "bailingmoe3.kda.safe_gate") >= 0);
+             }
+@@ -1465,6 +1478,13 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
+                 if (!skip) {
+                     if (logits_cpu.empty()) {
+                         model_and_ctx_cpu = get_model_and_ctx(gguf_ctx.get(), nullptr, seed, stdev, {}, LLAMA_SPLIT_MODE_LAYER, encode);
++                        if (looped) {
++                            char desc[128];
++                            llama_model_desc(model_and_ctx_cpu.first.get(), desc, sizeof(desc));
++                            if (std::string(desc).rfind("inkling2_loop ", 0) != 0) {
++                                throw std::runtime_error("the looped inkling2 layout did not load as inkling2_loop: " + std::string(desc));
++                            }
++                        }
+                         logits_cpu = get_logits(model_and_ctx_cpu.first.get(), model_and_ctx_cpu.second.get(), tokens, encode);
+                     }
+                     if (dc.split_mode != LLAMA_SPLIT_MODE_TENSOR || llama_arch_supports_sm_tensor(arch)) {
+@@ -1535,7 +1555,8 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
+                         }
+                     }
+ 
+-                    if (llama_arch_supports_save(arch) && dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
++                    // the looped layout loads as inkling2_loop, which is not saved
++                    if (llama_arch_supports_save(arch) && !looped && dc.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
+                         test_executed = true;
+                         GGML_ASSERT(model_and_ctx_dev.first && model_and_ctx_dev.second);
+                         // FIXME: when adding a tensor to a gguf_context a copy is made, this changes the pointer which the meta backend
+
+From dd330cc0024fb381461a43e58db9af6f37c1467f Mon Sep 17 00:00:00 2001
+From: Daniel Han <danielhanchen@gmail.com>
+Date: Sat, 21 Nov 2026 03:34:31 -0800
+Subject: [PATCH 2/2] tests : run the looped inkling2 layout in the dense pass
+ inkling2 skips
+
+---
+ tests/test-llama-archs.cpp | 15 ++++++---------
+ 1 file changed, 6 insertions(+), 9 deletions(-)
+
+diff --git a/tests/test-llama-archs.cpp b/tests/test-llama-archs.cpp
+index 81a1c9e2150d..c9f06d47309c 100644
+--- a/tests/test-llama-archs.cpp
++++ b/tests/test-llama-archs.cpp
+@@ -1435,27 +1435,24 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
+         }
+ 
+         const bool encode = arch == LLM_ARCH_T5 || arch == LLM_ARCH_DREAM || arch == LLM_ARCH_LLADA || arch == LLM_ARCH_LLADA_MOE || arch == LLM_ARCH_RND1;
+-        for (int cfg = 0; cfg < 3; ++cfg) {
+-            const bool moe    = cfg > 0;
+-            const bool looped = cfg == 2;
++        for (bool moe : {false, true}) {
+             if (moe && !moe_implemented(arch)) {
+                 continue;
+             }
+-            if (!moe && moe_mandatory(arch)) {
+-                continue;
+-            }
+-            if (looped && arch != LLM_ARCH_INKLING2) {
++            // inkling2 has no dense config, that pass runs the earlier looped layout
++            const bool looped = !moe && arch == LLM_ARCH_INKLING2;
++            if (!moe && moe_mandatory(arch) && !looped) {
+                 continue;
+             }
+             const std::string config_name = looped ? "Looped" : moe ? "MoE" : "Dense";
+-            gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, moe, 0, looped);
++            gguf_context_ptr gguf_ctx = get_gguf_ctx(arch, moe || looped, 0, looped);
+             if (arch == LLM_ARCH_BAILINGMOE3) {
+                 GGML_ASSERT(gguf_remove_key(gguf_ctx.get(), "bailingmoe3.kda.safe_gate") >= 0);
+             }
+             std::pair<llama_model_ptr, llama_context_ptr> model_and_ctx_cpu;
+             std::vector<float> logits_cpu;
+             for (device_config & dc : dev_configs) {
+-                if (dc.host_experts && (!moe || !host_experts_test(arch))) {
++                if (dc.host_experts && (!(moe || looped) || !host_experts_test(arch))) {
+                     continue;
+                 }
+                 const llama_model_tensor_buft_override * overrides = dc.host_experts ? host_experts_overrides : nullptr;
