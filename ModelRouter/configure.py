@@ -12,7 +12,7 @@ DS9 = 'deepseek-v4.1-flash-1017-distill-qwen-9b'
 BONSAI_FILE = 'Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf'
 BONSAI_STEM = Path(BONSAI_FILE).stem.lower()
 INKLING_IQ2_FILE = 'Inkling-2-Mini-AD-IQ2_XXS.gguf'
-INKLING_IQ2_128K = 'inkling-2-mini-ad-iq2-xxs-128k'
+INKLING_IQ2_256K = 'inkling-2-mini-ad-256k'
 MUSE15 = 'muse-glimmer-1.5-30b'
 MUSE15_IQ2 = MUSE15 + '-iq2-xxs'
 PULI_FILE = 'Loyal-Puli-1.5-30B-TQ1_G.gguf'
@@ -30,18 +30,21 @@ def model_name(stem):
         name=name.removeprefix('meta-').removesuffix('-hf')
     return name
 
-def inkling_iq2_128k(path):
+def inkling_iq2_256k(path):
     if path.name != INKLING_IQ2_FILE:
         raise ValueError('Unexpected Inkling IQ2_XXS filename')
-    # Reserve space for full 128K KV. IQ2 experts are larger than UD-Q2_K_XL's.
-    cpu = '[0-7]|9|1[89]|2[0-3]' if os.environ.get('LLAMA_INKLING_IQ2_LOW_VRAM') == '1' else '[0-6]|9|1[89]|2[0-3]'
+    # Mirror hkv-lite-256k.ps1. The router checks VRAM at each worker launch.
+    ubatch = '1024' if os.environ.get('LLAMA_INKLING_IQ2_LOW_VRAM') == '1' else '2048'
     return {'model': str(path.resolve()), 'fit': 'off', 'n-gpu-layers': '99',
-            'alias': INKLING_IQ2_128K, 'ctx-size': '131072', 'fit-ctx': '131072',
-            'override-tensor': rf'blk\.({cpu})\.ffn_(up|down|gate_up|gate)_(ch|)exps=CPU',
+            'alias': INKLING_IQ2_256K, 'ctx-size': '262144', 'fit-ctx': '262144',
+            'override-tensor': r'blk\.(0|1|2|3|4|5|13|14|15|16|17|18|19|20|21|22|23)\.ffn_(gate_up|down)_exps=CPU',
+            'hkv-mode': 'ram-only', 'hkv-layers': '1', 'hkv-ram-mib': '1792',
+            'hkv-pin-mib': '320', 'hkv-policy': 'full', 'hkv-refresh': '0',
+            'cache-prompt': 'true', 'context-shift': 'false',
             'cache-type-k': 'q4_0', 'cache-type-v': 'q4_0', 'ctx-checkpoints': '2',
-            'batch-size': '2048', 'ubatch-size': '512', 'no-host': 'false',
+            'batch-size': '2048', 'ubatch-size': ubatch, 'no-host': 'false',
             'env-attn-rot-disable': '0', 'env-require-pinned': '0', 'env-prism-q4-fa': '0',
-            'env-trim-mapped-experts': '1', 'env-inkling-banded': '1',
+            'env-trim-mapped-experts': '0', 'env-inkling-banded': '1',
             'temp': '1.0', 'top-p': '1.0', 'top-k': '0', 'min-p': '0'}
 
 def add_puli(public, model_dir):
@@ -79,7 +82,7 @@ def presets(model_dir=MODEL_DIR):
             continue
         name = path.stem
         if path.name == INKLING_IQ2_FILE:
-            result[name] = inkling_iq2_128k(path)
+            result[name] = inkling_iq2_256k(path)
             continue
         if any(c in name for c in '\r\n[]'):
             raise ValueError(f'Invalid preset name: {name!r}')
@@ -203,8 +206,8 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, default=HERE/'models.ini')
     args = parser.parse_args()
     models = presets(args.model_dir)
-    if INKLING_IQ2_128K in models:
-        print(f'{INKLING_IQ2_128K}: context=131072, vision=off')
+    if INKLING_IQ2_256K in models:
+        print(f'{INKLING_IQ2_256K}: context=262144, HorizonKV-Lite RAM-only, full history, vision=off')
     text = render(models)
     # Startup-only small configuration write; unchanged configuration is not rewritten.
     if not args.output.exists() or args.output.read_text(encoding='utf-8') != text:

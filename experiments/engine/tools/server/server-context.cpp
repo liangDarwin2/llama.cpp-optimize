@@ -1364,6 +1364,16 @@ private:
         }
 
         n_ctx = llama_n_ctx(ctx_tgt);
+        if (server_slot::hkv_rates()) {
+            const auto setting = [](const char * name) {
+                const char * value = std::getenv(name);
+                return value ? value : "unset";
+            };
+            SRV_INF("HKV context=%u ubatch=%u mode=%s policy=%s host_slots=%s pin_limit_mib=%s\n",
+                    (unsigned) n_ctx, (unsigned) llama_n_ubatch(ctx_tgt),
+                    setting("LLAMA_HKV_MODE"), setting("LLAMA_HKV_POLICY"),
+                    setting("LLAMA_HKV_LAYERS"), setting("LLAMA_HKV_PIN_MIB"));
+        }
 
         add_bos_token = llama_vocab_get_add_bos(vocab);
 

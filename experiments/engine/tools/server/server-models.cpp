@@ -340,11 +340,53 @@ void server_model_meta::update_args(common_preset_context & ctx_preset, std::str
     args = render_args(std::move(bin_path), true);
 }
 
-enum class local_bundle { none, oss20, glm47, muse, puli, bonsai };
+enum class local_bundle { none, oss20, glm47, muse, puli, bonsai, hkv };
+
+// The active CUDA build doubles as the router and Inkling worker. All other
+// workers keep their own packaged executables and DLL search directories.
+static bool hkv_router_build() {
+    static const bool enabled = [] {
+        const auto bin = get_server_exec_path().parent_path();
+        const char * flag = std::getenv("LLAMA_ROUTER_HKV");
+        return flag && !std::strcmp(flag, "1") && bin.filename() == "bin" &&
+               bin.parent_path().filename() == "build-puli-sm120" &&
+               bin.parent_path().parent_path().filename() == "experiments";
+    }();
+    return enabled;
+}
+
+static int hkv_free_mib() {
+#ifdef _WIN32
+    // Sample after eviction, without creating another CUDA context in the router.
+    wchar_t system[MAX_PATH];
+    const UINT n = GetSystemDirectoryW(system, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    common_subproc probe;
+    if (!probe.create({wstring_to_utf8(system) + "\\nvidia-smi.exe", "--query-gpu=memory.free",
+                       "--format=csv,noheader,nounits"},
+                      subprocess_option_no_window | subprocess_option_inherit_environment)) return 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (probe.alive()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            probe.terminate();
+            probe.join();
+            return 0;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    auto * out = probe.stdout_file();
+    int mib = 0;
+    char extra;
+    const bool single_gpu = out && std::fscanf(out, "%d %c", &mib, &extra) == 1;
+    if (probe.join() == 0 && single_gpu) return mib;
+#endif
+    return 0;
+}
 
 static local_bundle router_bundle() {
     static const auto bundle = [] {
         const char * bonsai = std::getenv("LLAMA_ROUTER_BONSAI");
+        if (hkv_router_build()) return local_bundle::bonsai;
         if (bonsai && std::strcmp(bonsai, "1") == 0 &&
                 (get_server_exec_path().parent_path().filename() == "bonsai" ||
                  get_server_exec_path().parent_path().filename() == "puli")) {
@@ -371,6 +413,13 @@ static local_bundle local_worker(const server_model_meta & meta, bool inference)
     if (inference && meta.source == SERVER_MODEL_SOURCE_PRESET) {
         const auto bundle = router_bundle();
         const auto dir = get_server_exec_path().parent_path().filename();
+        if (hkv_router_build() && meta.name == "inkling-2-mini-ad-256k") {
+            std::string path;
+            if (meta.preset.get_option("LLAMA_ARG_MODEL", path) &&
+                    std::filesystem::path(path).filename() == "Inkling-2-Mini-AD-IQ2_XXS.gguf") {
+                return local_bundle::hkv;
+            }
+        }
         if (bundle == local_bundle::bonsai && meta.name == "qwen3.8-27b") {
             std::string path;
             if (meta.preset.get_option("LLAMA_ARG_MODEL", path) &&
@@ -379,7 +428,7 @@ static local_bundle local_worker(const server_model_meta & meta, bool inference)
             }
         }
         const bool has_muse = bundle == local_bundle::muse || bundle == local_bundle::bonsai;
-        if (dir == "puli" && bundle == local_bundle::bonsai && meta.name == "muse-glimmer-1.5-30b") {
+        if ((dir == "puli" || hkv_router_build()) && bundle == local_bundle::bonsai && meta.name == "muse-glimmer-1.5-30b") {
             std::string path;
             if (meta.preset.get_option("LLAMA_ARG_MODEL", path) &&
                     std::filesystem::path(path).filename() == "Loyal-Puli-1.5-30B-TQ1_G.gguf") {
@@ -421,9 +470,13 @@ std::vector<std::string> server_model_meta::render_args(std::string bin_path, bo
             case local_bundle::muse:  dir = "muse";  break;
             case local_bundle::glm47: dir = "glm47"; break;
             case local_bundle::oss20: dir = "oss20"; break;
+            case local_bundle::hkv: break;
             case local_bundle::none: break;
         }
-        bin_path = (router.parent_path().parent_path() / dir / router.filename()).string();
+        const auto root = hkv_router_build() ?
+            router.parent_path().parent_path().parent_path().parent_path() / "ModelRouter" :
+            router.parent_path().parent_path();
+        bin_path = worker == local_bundle::hkv ? router.string() : (root / dir / router.filename()).string();
     }
     if (inference && preset.get_option("__PRESET_CHILD_ENGINE", child_engine)) {
         if (source != SERVER_MODEL_SOURCE_PRESET || child_engine != "prism") {
@@ -1341,13 +1394,36 @@ void server_models::load(const std::string & name, const load_options & opts) {
     {
         SRV_INF("spawning server instance with name=%s on port %d\n", inst.meta.name.c_str(), inst.meta.port);
 
+        const auto worker = local_worker(inst.meta, opts.role == SERVER_ROLE_INSTANCE);
+        bool reduced_ubatch = false;
+        if (worker == local_bundle::hkv) {
+            // Only adjust this launch. Recheck on subsequent model switches.
+            const int free_mib = hkv_free_mib();
+            std::string ubatch;
+            inst.meta.preset.get_option("LLAMA_ARG_UBATCH", ubatch);
+            if (ubatch == "2048" && free_mib < 7168) {
+                reduced_ubatch = true;
+                ubatch = "1024";
+                inst.meta.preset.set_option(ctx_preset, "LLAMA_ARG_UBATCH", ubatch);
+                SRV_WRN("%s", "HKV insufficient or unknown GPU headroom, using FastDecode\n");
+            }
+            SRV_INF("HKV available=%d MiB ubatch=%s\n", free_mib, ubatch.c_str());
+        }
         inst.meta.update_args(ctx_preset, bin_path); // render args
+        if (reduced_ubatch) {
+            inst.meta.preset.set_option(ctx_preset, "LLAMA_ARG_UBATCH", "2048");
+        }
 
         std::vector<std::string> child_args = opts.role == SERVER_ROLE_INSTANCE
             ? inst.meta.args : inst.meta.render_args(bin_path, false);
         std::vector<std::string> child_env  = base_env; // copy
         if (router_bundle() != local_bundle::none) {
-            const auto worker = local_worker(inst.meta, opts.role == SERVER_ROLE_INSTANCE);
+            if (worker == local_bundle::hkv) {
+                set_child_env(child_env, "LLAMA_HKV_RATES", "1");
+                set_child_env(child_env, "LLAMA_INKLING_BANDED_CAUSAL", "1");
+                set_child_env(child_env, "LLAMA_INKLING_BANDED_POS", "1");
+                set_child_env(child_env, "LLAMA_INKLING_FUSED_CLIP", "1");
+            }
             if (worker == local_bundle::bonsai) {
                 set_child_env(child_env, "LLAMA_BONSAI_128", "1");
             }

@@ -11,7 +11,12 @@ set "LLAMA_ROUTER_BONSAI=1"
 set "LLAMA_BONSAI_128="
 set "LLAMA_ARG_LOG_FILE="
 set "LLAMA_ARG_SLOT_SAVE_PATH="
-set "ROUTER_DIR=puli"
+set "LLAMA_ROUTER_HKV=1"
+set "ROUTER_DIR=..\experiments\build-puli-sm120\bin"
+if not exist "%~dp0%ROUTER_DIR%\llama-server.exe" (
+    echo Missing HorizonKV-Lite build. Build llama-server in experiments\build-puli-sm120.
+    exit /b 1
+)
 set "ROUTER_PRESET=%~dp0models.ini"
 if not defined LLAMA_INKLING_FUSED_CLIP set "LLAMA_INKLING_FUSED_CLIP=1"
 set "PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5\bin\x64;%PATH%"
