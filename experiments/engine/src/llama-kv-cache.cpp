@@ -164,6 +164,7 @@ llama_kv_cache::llama_kv_cache(
     }
 
     const bool is_mla = hparams.is_mla();
+    bool bonsai_cpu_tail = false;
 
     for (uint32_t il = 0; il < n_layer; il++) {
         if (!hparams.has_kv(il)) {
@@ -223,25 +224,34 @@ llama_kv_cache::llama_kv_cache(
             dev_name = ggml_backend_dev_name(dev);
         }
 
-        // Six CUDA allocations for 16 full-attention layers. Each has
-        // [0,128K) for a permanent layer. Unused suffixes can host two
-        // other layers at [34K,68K) and [68K,136K) while prompts are short.
+        // Each permanent layer lends [33K,66K) and [66K,132K) to other
+        // layers until the corresponding boundary. Keep 16/14/7 layers
+        // on CUDA at 32K/64K/128K, including space for a short decode.
+        constexpr size_t gpu_layers = 7;
+        static_assert(3*gpu_layers >= 16 && 2*prefix_medium >= 131072);
         const size_t index = layers.size();
         if (index == 0) {
             const char * flag = getenv("LLAMA_BONSAI_128");
-            tiered = flag && std::strcmp(flag, "1") == 0 && model.arch == LLM_ARCH_QWEN35 &&
-                model.tok_embd && model.tok_embd->type == GGML_TYPE_PTQ1_0 && n_layer == 64 &&
+            const bool bonsai = flag && std::strcmp(flag, "1") == 0 && model.arch == LLM_ARCH_QWEN35 &&
+                // Count only the trunk. A separate NextN draft cache must never use these pools.
+                model.tok_embd && model.tok_embd->type == GGML_TYPE_PTQ1_0 &&
+                hparams.n_layer() == 64 && il < hparams.n_layer() &&
                 !is_mla && !v_trans && !other && !n_swa && n_seq_max == 1 && n_stream == 1 &&
-                kv_size == 131072 && offload && std::strcmp(dev_name, "CUDA0") == 0 &&
+                offload && std::strcmp(dev_name, "CUDA0") == 0 &&
                 type_k == GGML_TYPE_Q4_0 && type_v == GGML_TYPE_Q4_0 &&
                 n_embd_k_gqa == 1024 && n_embd_v_gqa == 1024;
+            tiered = bonsai && kv_size == 131072;
+            // At 64K the full cache fits on an idle 8 GB GPU. Allow the last
+            // two KV pairs to live in RAM when the display needs more VRAM.
+            const char * tail = getenv("LLAMA_BONSAI_CPU_KV");
+            bonsai_cpu_tail = bonsai && kv_size == 65536 && tail && std::strcmp(tail, "1") == 0;
         }
-        if (tiered && (index >= 16 || std::strcmp(dev_name, "CUDA0") != 0 ||
+        if ((tiered || bonsai_cpu_tail) && (index >= 16 || std::strcmp(dev_name, "CUDA0") != 0 ||
                 n_embd_k_gqa != 1024 || n_embd_v_gqa != 1024)) {
             throw std::runtime_error("unsupported Bonsai KV layer layout");
         }
         auto * const device_buft = buft;
-        if (tiered && index >= 6) {
+        if ((tiered && index >= gpu_layers) || (bonsai_cpu_tail && index >= 14)) {
             buft = ggml_backend_cpu_buffer_type();
             dev_name = "CPU";
         }
@@ -256,7 +266,7 @@ llama_kv_cache::llama_kv_cache(
         const bool has_k = true;
         const bool has_v = !is_mla;
 
-        const uint32_t rows = tiered && index < 6 ? 2*prefix_medium : kv_size;
+        const uint32_t rows = tiered && index < gpu_layers ? 2*prefix_medium : kv_size;
         ggml_tensor * k = has_k ? ggml_new_tensor_3d(ctx, type_k, n_embd_k_gqa, rows, n_stream) : nullptr;
         ggml_tensor * v = has_v ? ggml_new_tensor_3d(ctx, type_v, n_embd_v_gqa, rows, n_stream) : nullptr;
 
@@ -274,11 +284,11 @@ llama_kv_cache::llama_kv_cache(
         map_layer_ids[il] = layers.size();
 
         layers.push_back({ il, k, v, model.layers[il].k_cache_s, model.layers[il].v_cache_s, k_stream, v_stream, });
-        if (tiered && index >= 6) {
-            const auto & base = layers[index % 6];
+        if (tiered && index >= gpu_layers) {
+            const auto & base = layers[index % gpu_layers];
             auto * gpu = ctx_for_buft(device_buft);
             auto & layer = layers.back();
-            const uint32_t cap = index < 12 ? prefix_medium : prefix_short;
+            const uint32_t cap = index < 2*gpu_layers ? prefix_medium : prefix_short;
             auto prefix = [&](ggml_tensor * pool) {
                 const size_t bytes = pool->nb[1] * cap;
                 GGML_ASSERT(bytes*2 <= ggml_nbytes(pool));
@@ -502,7 +512,7 @@ void llama_kv_cache_context::select_kv_tier(ggml_backend_sched_t sched) const {
 }
 
 // Muse's global attention cache has 13 pairs of untransposed Q4_0
-// tensors. Keep their active prefixes in place. During short decodes each
+// tensors. Keep their active prefixes in place. During decode each
 // unused suffix can hold an aligned group of rows from the vocabulary head.
 // Neither the model mapping nor any live KV bytes are modified.
 struct muse_head_cache {
@@ -522,7 +532,11 @@ struct muse_head_cache {
         }
         offset = limit * blocks.front()->nb[1];
         // Keep padding past the last block even for vectorized device reads.
-        const size_t capacity = ggml_nbytes(blocks.front()) - 8192 * blocks.front()->nb[1] - 4096;
+        const size_t reserved = std::max<size_t>(8192, limit) * blocks.front()->nb[1] + 4096;
+        if (reserved >= ggml_nbytes(blocks.front())) {
+            return false;
+        }
+        const size_t capacity = ggml_nbytes(blocks.front()) - reserved;
         const size_t rows = (capacity / w->nb[1]) & ~size_t(127);
         const size_t total = rows * blocks.size();
         if (!rows || total >= size_t(w->ne[1])) {
@@ -559,7 +573,7 @@ void llama_kv_cache::muse_release() {
     if (!muse_staged) {
         return;
     }
-    // Clear all borrowed bytes: an arbitrary IQ/Q6 row read as a half scale
+    // Clear all borrowed bytes: an arbitrary quantized row read as a half scale
     // can contain NaNs even when attention masks that position.
     for (auto * block : muse_head->blocks) {
         ggml_backend_tensor_memset(block, 0, muse_head->offset, muse_head->bytes);
@@ -577,7 +591,10 @@ ggml_tensor * llama_kv_cache_context::prepare_muse_head(
         ggml_backend_sched_synchronize(sched);
         kv->muse_release();
     }
-    if (!decode || n_kv <= 0 || n_kv > int32_t(cache ? cache->limit : 8192) ||
+    // Puli: shrink the staged projection in 8K steps instead of losing all
+    // GPU output rows at 8192. Never submit a projection over live KV data.
+    const bool puli = kv->model.output && kv->model.output->type == GGML_TYPE_Q4_1;
+    if (!decode || n_kv <= 0 || n_kv > (puli ? 122880 : int32_t(cache ? cache->limit : 8192)) ||
         kv->n_stream != 1 || kv->n_seq_max != 1 || kv->n_swa || kv->v_trans ||
         kv->other || kv->layers.size() != 13 || kv->get_size() != 131072 ||
         kv->model.arch != LLM_ARCH_MUSE_GLIMMER || kv->model.hparams.n_layer() != 52) {
@@ -592,7 +609,7 @@ ggml_tensor * llama_kv_cache_context::prepare_muse_head(
     }
     auto * w = kv->model.output;
     if (!w || w->ne[0] != 6656 || w->ne[1] != 202048 || !ggml_is_contiguous(w) ||
-        (w->type != GGML_TYPE_IQ3_S && w->type != GGML_TYPE_Q6_K) ||
+        (w->type != GGML_TYPE_IQ3_S && w->type != GGML_TYPE_Q6_K && w->type != GGML_TYPE_Q4_1) ||
         !w->buffer || !ggml_backend_buffer_is_host(w->buffer)) {
         return nullptr;
     }
@@ -610,12 +627,29 @@ ggml_tensor * llama_kv_cache_context::prepare_muse_head(
         return nullptr;
     }
 
+    uint32_t limit = 8192;
+    if (puli) {
+        const uint32_t used = std::max<uint32_t>(n_kv, kv->v_cells[0].used_max_p1());
+        // Reserve the next 256-token attention tile before a boundary, so
+        // a new request just below it need not upload the head twice.
+        limit = GGML_PAD(used + 256, 8192);
+        if (cache && (used > cache->limit || limit + 8192 < cache->limit)) {
+            ggml_backend_sched_synchronize(sched);
+            kv->muse_release();
+            cache.reset();
+        }
+        if (!cache && limit >= kv->get_size()) {
+            return nullptr;
+        }
+    }
+
     if (!cache) {
         auto * device = ggml_backend_sched_get_backend(sched, 0);
         if (strcmp(ggml_backend_name(device), "CUDA0") != 0) {
             return nullptr;
         }
         auto candidate = std::make_shared<muse_head_cache>();
+        candidate->limit = limit;
         for (const auto & layer : kv->layers) {
             for (auto * block : {layer.k, layer.v}) {
                 if (!block || !block->buffer || !block->data || block->type != GGML_TYPE_Q4_0 ||
@@ -634,7 +668,8 @@ ggml_tensor * llama_kv_cache_context::prepare_muse_head(
     }
     if (!kv->muse_staged) {
         // Enter below half the threshold to avoid repeated uploads around it.
-        if (n_kv > int32_t(std::max(256u, cache->limit / 2)) ||
+        if ((!puli && n_kv > int32_t(std::max(256u, cache->limit / 2))) ||
+            n_kv > int32_t(cache->limit) ||
             kv->v_cells[0].used_max_p1() > cache->limit) {
             return nullptr;
         }

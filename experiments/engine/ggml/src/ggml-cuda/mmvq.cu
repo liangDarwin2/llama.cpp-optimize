@@ -409,7 +409,8 @@ int get_mmvq_mmid_max_batch(ggml_type type, int cc) {
 }
 
 bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
-    if (!ggml_is_quantized(type)) {
+    // TQ1_G uses its own FP32 activation path, including for single tokens.
+    if (type == GGML_TYPE_TQ1_G || !ggml_is_quantized(type)) {
         return false;
     }
     // k-quants cost more to decode and mvq redoes that per column, so MMQ wins sooner.

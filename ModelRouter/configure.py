@@ -1,5 +1,6 @@
 """Generate local presets once at startup; never write model/KV/state data."""
 import argparse
+import os
 from pathlib import Path
 import re
 
@@ -8,7 +9,13 @@ MODEL_DIR = Path(r'C:\Users\liang\Downloads\gguf')
 TEMPLATE = Path(r'C:\Users\liang\llama-config\qwen35-patched.jinja')
 DS9_DIR = 'deepseek-v41-flash-1017-distill-9b'
 DS9 = 'deepseek-v4.1-flash-1017-distill-qwen-9b'
-BONSAI_FILE = 'Ternary-Bonsai-2-27B-PTQ1_0.gguf'
+BONSAI_FILE = 'Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf'
+BONSAI_STEM = Path(BONSAI_FILE).stem.lower()
+INKLING_IQ2_FILE = 'Inkling-2-Mini-AD-IQ2_XXS.gguf'
+INKLING_IQ2_128K = 'inkling-2-mini-ad-iq2-xxs-128k'
+MUSE15 = 'muse-glimmer-1.5-30b'
+MUSE15_IQ2 = MUSE15 + '-iq2-xxs'
+PULI_FILE = 'Loyal-Puli-1.5-30B-TQ1_G.gguf'
 MUSE_FILES = {
     'muse-glimmer-30b': 'Muse-Glimmer-30B-UD-IQ2_XXS.gguf',
     'muse-glimmer-1.5-30b': 'Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf',
@@ -16,12 +23,45 @@ MUSE_FILES = {
 
 def model_name(stem):
     name=stem.lower()
-    if name.startswith('ternary-bonsai-2-27b-ptq1_0'):
+    if name == BONSAI_STEM:
         return 'qwen3.8-27b'
     name=re.sub(r'-(?:ud-)?(?:iq\d|q\d|tq\d|ptq\d|bf16|f16|mxfp4).*$', '', name)
     if name.startswith('meta-llama-'):
         name=name.removeprefix('meta-').removesuffix('-hf')
     return name
+
+def inkling_iq2_128k(path):
+    if path.name != INKLING_IQ2_FILE:
+        raise ValueError('Unexpected Inkling IQ2_XXS filename')
+    # Reserve space for full 128K KV. IQ2 experts are larger than UD-Q2_K_XL's.
+    cpu = '[0-7]|9|1[89]|2[0-3]' if os.environ.get('LLAMA_INKLING_IQ2_LOW_VRAM') == '1' else '[0-6]|9|1[89]|2[0-3]'
+    return {'model': str(path.resolve()), 'fit': 'off', 'n-gpu-layers': '99',
+            'alias': INKLING_IQ2_128K, 'ctx-size': '131072', 'fit-ctx': '131072',
+            'override-tensor': rf'blk\.({cpu})\.ffn_(up|down|gate_up|gate)_(ch|)exps=CPU',
+            'cache-type-k': 'q4_0', 'cache-type-v': 'q4_0', 'ctx-checkpoints': '2',
+            'batch-size': '2048', 'ubatch-size': '512', 'no-host': 'false',
+            'env-attn-rot-disable': '0', 'env-require-pinned': '0', 'env-prism-q4-fa': '0',
+            'env-trim-mapped-experts': '1', 'env-inkling-banded': '1',
+            'temp': '1.0', 'top-p': '1.0', 'top-k': '0', 'min-p': '0'}
+
+def add_puli(public, model_dir):
+    path = model_dir / 'loyal-puli' / PULI_FILE
+    if not path.is_file():
+        return
+    if MUSE15 in public:
+        old = public[MUSE15]
+        alias = MUSE15_IQ2 if Path(old['model']).name == MUSE_FILES[MUSE15] else Path(old['model']).stem.lower()
+        if alias in public:
+            raise ValueError(f'Duplicate preset: {alias}')
+        public[alias] = dict(old, alias=alias)
+    public[MUSE15] = {
+        'model': str(path.resolve()), 'alias': MUSE15, 'fit': 'off', 'n-gpu-layers': '99',
+        'ctx-size': '131072', 'fit-ctx': '131072', 'ctx-checkpoints': '0',
+        'cache-type-k': 'q4_0', 'cache-type-v': 'q4_0', 'batch-size': '2048', 'ubatch-size': '512',
+        'override-tensor': r'^output\.weight$=CPU', 'no-host': 'true',
+        'env-attn-rot-disable': '0', 'env-require-pinned': '0',
+        'env-inkling-banded': '0', 'env-prism-q4-fa': '1',
+    }
 
 def presets(model_dir=MODEL_DIR):
     result = {}
@@ -38,6 +78,9 @@ def presets(model_dir=MODEL_DIR):
         if shard and shard[1] != '00001':
             continue
         name = path.stem
+        if path.name == INKLING_IQ2_FILE:
+            result[name] = inkling_iq2_128k(path)
+            continue
         if any(c in name for c in '\r\n[]'):
             raise ValueError(f'Invalid preset name: {name!r}')
         opts = {'model': str(path.resolve()), 'fit': 'on', 'fit-target': '1024', 'fit-ctx': '65536',
@@ -45,7 +88,7 @@ def presets(model_dir=MODEL_DIR):
                 'no-host': 'true', 'env-attn-rot-disable': '0', 'env-require-pinned': '0',
                 'env-inkling-banded': '0', 'env-prism-q4-fa': '0'}
         low = name.lower()
-        if low.startswith('ternary-bonsai-2-27b-ptq1_0'):
+        if low == BONSAI_STEM:
             if not TEMPLATE.is_file():
                 raise FileNotFoundError(f'Bonsai chat template missing: {TEMPLATE}')
             opts.update({'alias': 'qwen3.8-27b', 'fit': 'off', 'n-gpu-layers': '99',
@@ -83,7 +126,7 @@ def presets(model_dir=MODEL_DIR):
         elif low.startswith('qwen3.6-35b-a3b'):
             opts.update({'fit-target': '128', 'batch-size': '1024', 'ubatch-size': '1024',
                          'env-trim-mapped-experts': '1'})
-        if low.startswith('ternary-bonsai') and path.name != BONSAI_FILE:
+        if low.startswith('ternary-bonsai') and low != BONSAI_STEM:
             opts['child-engine'] = 'prism'
         canonical=model_name(name)
         opts['alias']=canonical
@@ -100,7 +143,7 @@ def presets(model_dir=MODEL_DIR):
             key=alias if i==0 else stem.lower()
             if i:opts['alias']=key
             if key == 'qwen3.8-27b' and Path(opts['model']).name == BONSAI_FILE:
-                opts.update({'ctx-size': '131072', 'fit-ctx': '131072', 'ctx-checkpoints': '0',
+                opts.update({'ctx-size': '65536', 'fit-ctx': '65536', 'ctx-checkpoints': '0',
                              'batch-size': '1024', 'ubatch-size': '512'})
             if MUSE_FILES.get(key) == Path(opts['model']).name:
                 # All attention and KV stay on CUDA. Leave extra VRAM headroom
@@ -134,6 +177,7 @@ def presets(model_dir=MODEL_DIR):
         else:
             print(f'{DS9} text only: missing {projector}')
         public[DS9] = opts
+    add_puli(public, model_dir)
     if not public:
         raise RuntimeError(f'No GGUF models in {model_dir}')
     return public
@@ -159,16 +203,20 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, default=HERE/'models.ini')
     args = parser.parse_args()
     models = presets(args.model_dir)
+    if INKLING_IQ2_128K in models:
+        print(f'{INKLING_IQ2_128K}: context=131072, vision=off')
     text = render(models)
     # Startup-only small configuration write; unchanged configuration is not rewritten.
     if not args.output.exists() or args.output.read_text(encoding='utf-8') != text:
         args.output.write_text(text, encoding='utf-8', newline='\n')
     print(f'{len(models)} local models; default context=65536; at most one resident model.')
     if 'qwen3.8-27b' in models:
-        print('Bonsai 2 27B: context={}'.format(models['qwen3.8-27b'].get('ctx-size', '65536')))
+        print('Bonsai 2.5 27B: context={}'.format(models['qwen3.8-27b'].get('ctx-size', '65536')))
     for name in MUSE_FILES:
         if name in models:
             print(f"{name}: context={models[name].get('ctx-size', '65536')}")
+    if MUSE15_IQ2 in models:
+        print(f"{MUSE15}: Loyal Puli TQ1_G, IQ2_XXS alias={MUSE15_IQ2}")
     if DS9 in models:
         opts = models[DS9]
         print(f"{DS9}: context={opts.get('ctx-size', '65536')}, vision={'CPU' if 'mmproj' in opts else 'off'}")

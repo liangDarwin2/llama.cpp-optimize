@@ -340,12 +340,14 @@ void server_model_meta::update_args(common_preset_context & ctx_preset, std::str
     args = render_args(std::move(bin_path), true);
 }
 
-enum class local_bundle { none, oss20, glm47, muse, bonsai };
+enum class local_bundle { none, oss20, glm47, muse, puli, bonsai };
 
 static local_bundle router_bundle() {
     static const auto bundle = [] {
         const char * bonsai = std::getenv("LLAMA_ROUTER_BONSAI");
-        if (bonsai && std::strcmp(bonsai, "1") == 0 && get_server_exec_path().parent_path().filename() == "bonsai") {
+        if (bonsai && std::strcmp(bonsai, "1") == 0 &&
+                (get_server_exec_path().parent_path().filename() == "bonsai" ||
+                 get_server_exec_path().parent_path().filename() == "puli")) {
             return local_bundle::bonsai;
         }
         const char * muse = std::getenv("LLAMA_ROUTER_MUSE");
@@ -368,16 +370,25 @@ static local_bundle router_bundle() {
 static local_bundle local_worker(const server_model_meta & meta, bool inference) {
     if (inference && meta.source == SERVER_MODEL_SOURCE_PRESET) {
         const auto bundle = router_bundle();
+        const auto dir = get_server_exec_path().parent_path().filename();
         if (bundle == local_bundle::bonsai && meta.name == "qwen3.8-27b") {
             std::string path;
             if (meta.preset.get_option("LLAMA_ARG_MODEL", path) &&
-                    std::filesystem::path(path).filename() == "Ternary-Bonsai-2-27B-PTQ1_0.gguf") {
+                    std::filesystem::path(path).filename() == "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf") {
                 return local_bundle::bonsai;
             }
         }
         const bool has_muse = bundle == local_bundle::muse || bundle == local_bundle::bonsai;
-        if (has_muse && (meta.name == "muse-glimmer-30b" || meta.name == "muse-glimmer-1.5-30b")) {
-            const char * expected = meta.name == "muse-glimmer-1.5-30b"
+        if (dir == "puli" && bundle == local_bundle::bonsai && meta.name == "muse-glimmer-1.5-30b") {
+            std::string path;
+            if (meta.preset.get_option("LLAMA_ARG_MODEL", path) &&
+                    std::filesystem::path(path).filename() == "Loyal-Puli-1.5-30B-TQ1_G.gguf") {
+                return local_bundle::puli;
+            }
+        }
+        if (has_muse && (meta.name == "muse-glimmer-30b" || meta.name == "muse-glimmer-1.5-30b" ||
+                        meta.name == "muse-glimmer-1.5-30b-iq2-xxs")) {
+            const char * expected = meta.name != "muse-glimmer-30b"
                 ? "Muse-Glimmer-1.5-30B-UD-IQ2_XXS.gguf"
                 : "Muse-Glimmer-30B-UD-IQ2_XXS.gguf";
             std::string model;
@@ -404,7 +415,9 @@ std::vector<std::string> server_model_meta::render_args(std::string bin_path, bo
         const auto worker = local_worker(*this, inference);
         const char * dir = "bin";
         switch (worker) {
-            case local_bundle::bonsai: dir = "bonsai"; break;
+            // The puli build includes the NextN-aware Bonsai 128K cache.
+            case local_bundle::bonsai: dir = "puli"; break;
+            case local_bundle::puli:  dir = "puli";  break;
             case local_bundle::muse:  dir = "muse";  break;
             case local_bundle::glm47: dir = "glm47"; break;
             case local_bundle::oss20: dir = "oss20"; break;
@@ -1340,7 +1353,7 @@ void server_models::load(const std::string & name, const load_options & opts) {
             }
             set_child_env(child_env, "GGML_CPU_GPTOSS20_VNNI", worker == local_bundle::oss20 ? "1" : "0");
             set_child_env(child_env, "GGML_CPU_GLM47_FLASH", worker == local_bundle::glm47 ? "1" : "0");
-            set_child_env(child_env, "GGML_CPU_MUSE_GLIMMER", worker == local_bundle::muse ? "1" : "0");
+            set_child_env(child_env, "GGML_CPU_MUSE_GLIMMER", (worker == local_bundle::muse || worker == local_bundle::puli) ? "1" : "0");
         }
         // Apply per-model flags to the child only; switching models must not leak
         // Bonsai's attention rotation policy into Inkling or other architectures.

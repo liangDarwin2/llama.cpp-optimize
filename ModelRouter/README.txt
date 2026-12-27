@@ -1,12 +1,17 @@
-本地动态模型服务（2026-12-15）
-当前的 Ternary-Bonsai-2-27B-PTQ1_0.gguf 使用本目录的 bonsai 子目录。程序和 DLL 均用本工作区的 Unsloth 源码构建，模型 ID 仍为 qwen3.8-27b。测速、内存和限制见 bonsai-128k-report.md。
+本地动态模型服务（2026-12-23）
+Inkling 长文本测试入口
+双击 start-model-router.bat，在客户端选择 inkling-2-mini-512k。它使用纯文本 Q2 权重，单并发，总窗口 524288 token，输入和输出共享。请为生成预留空间。
+该入口使用 Q4_0 稀疏全局 KV，最多保留 16384 个全局位置，局部窗口保持 1024。历史内容可能被淘汰。数据表检索、代码和多轮任务应先对比原入口。性能与限制见 ..\experiments\kvstudy\REPORT.md。
+原入口 inkling-2-mini 仍使用 bin 下的引擎、131072 上下文和视觉模块。完全切回原路由时，关闭服务并双击 start-model-router-original.bat。两种启动方式会各自重新生成 models.ini，使用同一端口。
+
+Model Router 的 qwen3.8-27b 使用 Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf，路由和推理程序均位于 puli 子目录。当前 64K 测速、内存和限制见 bonsai25-64k-report.md。
 
 启动
 双击 start-model-router.bat。客户端地址 http://本机局域网IP:18081/v1。
 BAT 使用同目录的 router-launcher.exe，把本次路由和它启动的模型子进程放进专属 Windows Job Object。关闭 BAT 窗口、按 Ctrl+C 或强制终止启动器/路由都能回收该进程树。启动器的构建入口是 build-router-launcher.bat。
 服务监听 0.0.0.0，模型请求里的 model 决定加载对象。先退出旧模型再加载新模型，最多一个模型子进程。
 启动时不预加载模型。GET /v1/models 或 /models 返回可选模型。
-只运行 Bonsai 可用 start-bonsai-only.bat。两份 BAT 使用同一端口，不要同时启动。
+独立入口 start-bonsai-only.bat 仍运行旧版 Bonsai 2。使用 2.5 请启动 start-model-router.bat。两份 BAT 使用同一端口，不要同时启动。
 本次没有改防火墙规则；其他电脑能否连接仍取决于已有网络规则。
 
 接口（均复用 llama.cpp 原生实现）
@@ -26,7 +31,7 @@ DeepSeek 蒸馏版的模型 ID 为 deepseek-v4.1-flash-1017-distill-qwen-9b。�
 两个视觉模型都只使用各自目录中的投影文件。缺少投影文件时保留纯文本模式。
 视觉编码器使用 CPU，每张图最多 512 个视觉 token，大图会缩小。图像、文本和生成内容共用 131072 token 窗口。16 GB 内存下仍需留意系统分页。
 Inkling 2 Mini 使用 SM120 融合算子处理 Q、K 和相对位置向量裁剪。启动前设置 LLAMA_INKLING_FUSED_CLIP=0 可以只关闭这个算子，保留原有注意力和视觉配置。
-Ternary-Bonsai-2-27B-PTQ1_0 使用别名 qwen3.8-27b 和专用聊天模板。新版本 Bonsai 按文件名生成模型名，默认使用 GGUF 内置模板。
+只有上述 Bonsai 2.5 文件使用别名 qwen3.8-27b 和专用聊天模板。其他 Bonsai 文件按文件名生成模型名，默认使用 GGUF 内置模板。
 实际可选模型以 /v1/models 返回为准。已有 MoE 模型输出及性能验证详见 moe-optimization-report.txt。
 lfm3-1.7b 使用 262144 token 上下文、Q8_0 K/V。Inkling 2 Mini（UD-Q2_K_XL）、GPT-OSS 20B 和 GLM 4.7 Flash 均使用 131072 token、Q4_0 K/V、只读专家页回收和两个内存检查点。未单列配置的模型默认 65536 token、Q4 KV。每个模型单并发。
 Windows 下 GPT-OSS 20B 和 Inkling 2 Mini 在大批次执行期间也会检查可用内存。可用物理内存低于 2560 MiB 时允许 Windows 回收干净的专家映射页。
@@ -40,7 +45,7 @@ Muse Glimmer 1.5 30B 的模型 ID 为 muse-glimmer-1.5-30b，对应文件 Muse-G
 要单独撤销本次调度改动，先关闭路由，将 rollback-before-muse-schedule 下的 README.txt 和 muse 子目录中的 llama.dll、ggml-cpu.dll、SHA256SUMS.txt 复制回对应位置。
 如需继续回退，在撤销调度改动并关闭路由后，将 rollback-before-muse-decode 中的 configure.py、models.ini、README.txt 及 muse 子目录内的 ggml-cpu.dll、SHA256SUMS.txt 复制回对应位置，即可恢复上一次的 Muse 设置。
 Qwen3-Coder-30B-A3B 和 Qwen3.6-35B-A3B 使用 65536 上下文、Q4_0 K/V、fit-target=128 MiB、batch=512、ubatch=128。16 GB 机器上可用物理内存紧张时，测试保护可能中止生成。
-Bonsai 2 27B PTQ1_0 的 131072 token 窗口由输入与输出共享。继续使用 Q4_0 K/V、FA on、default reasoning 和原用户 Jinja。batch 1024、ubatch 512，关闭上下文检查点。16 个全注意力层中，最多 34816 个位置时全部 KV 在显存，至 69632 个位置时 12 层在显存，超过后 6 层在显存。其余 KV 走内存，长输入时生成会变慢。
+Bonsai 2.5 27B 的输入与输出共享 65536 token。K 和 V 均用 Q4_0，启用 Flash Attention，保留原聊天模板。batch 1024、ubatch 512，关闭上下文检查点。默认将 16 个全注意力层的 KV 全部放在显存中。文件内含 MTP 层，默认关闭推测解码。
 子目录中的 Inkling 将循环核心第 6 到 17 层的专家放到 GPU，其余层的专家放到 CPU，保留 banded 注意力。通用模型使用原生 fit，最低上下文仍为 65536。
 多个量化版本同名时，Inkling 优先采用上述子目录指定文件，Bonsai 优先采用上述完整文件名。其他模型由最新文件取得规范名称，其他版本以文件名作为选择项。
 新增 GGUF 后重启 BAT 刷新列表。configure.py 仅在配置改变时写小型 INI。
@@ -49,14 +54,14 @@ Bonsai 2 27B PTQ1_0 的 131072 token 窗口由输入与输出共享。继续使�
 权重使用只读 mmap；卸载释放进程资源，不把权重、专家或 KV 写回磁盘。
 CUDA_CACHE_DISABLE=1；不配置日志文件、KV/state/prompt 持久化；内存检查点不保存到磁盘。
 LLAMA_MMAP_PREFETCH=0 关闭 Windows 整文件预读，按需读；LLAMA_MMAP_TRIM_GPU=1 回收上传后不再需驻留的只读映射页，保留映射。
-Bonsai 的 CUDA 主机缓冲保留 GGML_CUDA_REQUIRE_PINNED=1。长上下文的 CPU KV 单独使用普通内存，未配置任何磁盘交换缓存。
+Bonsai 的 CUDA 主机缓冲保留 GGML_CUDA_REQUIRE_PINNED=1。显存紧张时可在启动 Router 前设置 LLAMA_BONSAI_CPU_KV=1，把最后两层全注意力 KV 放在普通主存。此模式保留 CUDA 预填充，单 token 时由 CPU 直接处理主存 KV，节省约 144 MiB 显存，生成速度会下降。未配置磁盘交换缓存。
 测试用的“可用 RAM 低于 2 GiB 停止”来自 experiments/ptq_monitor.py，普通 BAT 没有加入此监测器。
 不能承诺整机零写盘：Windows、其他应用或内存压力造成的分页不受本程序完全控制。
 详细实测及限制见 performance-report.txt。
 
 源码与构建
 当前有效源码在 ..\experiments\engine，分支 port-prism-ptq1。
-start-model-router.bat 使用 bonsai\llama-server.exe 作为路由。LLAMA_ROUTER_BONSAI=1 仅在 BAT 内设置。路由只对指定文件的 qwen3.8-27b 子进程启用 LLAMA_BONSAI_128=1。独立启动入口也会设置该变量。
+start-model-router.bat 使用 puli\llama-server.exe 作为路由。LLAMA_ROUTER_BONSAI=1 仅在 BAT 内设置。路由只对上述文件的 qwen3.8-27b 子进程启用 LLAMA_BONSAI_128=1。独立启动入口也会设置该变量。
 muse-glimmer-30b 和 muse-glimmer-1.5-30b 使用 muse 并启用 GGML_CPU_MUSE_GLIMMER。glm-4.7-flash 继续使用 glm47 并启用 GGML_CPU_GLM47_FLASH。gpt-oss-20b 继续使用 oss20 并启用 GGML_CPU_GPTOSS20_VNNI。当前其余模型使用 bin。各专用程序的校验清单为 SHA256SUMS.txt。
 实测数据见 muse-glimmer-report.md、glm-4.7-flash-report.md 和 gpt-oss-20b-report.md。
 构建入口 ..\experiments\build-ptq-sm120.cmd；输出 ..\experiments\build-ptq-sm120\bin。

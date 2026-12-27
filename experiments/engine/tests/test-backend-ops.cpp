@@ -12009,6 +12009,7 @@ static const ggml_type all_types[] = {
     GGML_TYPE_Q6_K,
     GGML_TYPE_TQ2_0,
     GGML_TYPE_TQ1_0,
+    GGML_TYPE_TQ1_G,
     GGML_TYPE_IQ2_XXS, GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
     GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M,
     GGML_TYPE_IQ4_NL, GGML_TYPE_IQ3_S, GGML_TYPE_IQ4_XS,
@@ -12040,6 +12041,7 @@ static const ggml_type other_types[] = {
     GGML_TYPE_Q6_K,
     GGML_TYPE_TQ2_0,
     GGML_TYPE_TQ1_0,
+    GGML_TYPE_TQ1_G,
     GGML_TYPE_IQ2_XS, GGML_TYPE_IQ2_S,
     GGML_TYPE_IQ3_XXS, GGML_TYPE_IQ1_S, GGML_TYPE_IQ1_M,
     GGML_TYPE_IQ4_NL, GGML_TYPE_IQ3_S, GGML_TYPE_IQ4_XS,
@@ -13683,6 +13685,18 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q4_K, GGML_TYPE_F32, m, 2, 1024, { 1, 1 }, { 1, 1 }));
     }
 
+    test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q4_1, GGML_TYPE_F32, 128, 1, 6656, {1, 1}, {1, 1}));
+    // Puli uses all three widths. Include partial WMMA tiles and the vector fallback.
+    for (int64_t k : {4096, 6656, 19968}) {
+        for (int64_t n : {1, 3, 4, 17, 64, 65, 128, 129, 256}) {
+            test_cases.emplace_back(new test_mul_mat(GGML_TYPE_TQ1_G, GGML_TYPE_F32, 64, n, k, {1, 1}, {1, 1}));
+        }
+        for (int64_t m : {16, 32}) {
+            test_cases.emplace_back(new test_mul_mat(GGML_TYPE_TQ1_G, GGML_TYPE_F32, m, 17, k, {1, 1}, {1, 1}));
+        }
+        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_TQ1_G, GGML_TYPE_F32, 35, 5, k, {1, 1}, {1, 1}));
+    }
+
     // Prism PTQ1: actual Bonsai K widths, row tails, decode and prefill.
     for (int64_t n : {1, 2, 3, 4, 5, 6, 7, 8, 16, 33, 256}) {
         for (int64_t k : {128, 1024, 5120, 6144, 17408}) {
@@ -14859,6 +14873,11 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
             true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0, {0, 2, 1, 3}, false));
     }
 
+    // Puli GQA 16: exercise interleaved K/V up to the full window.
+    for (int kv : {4096, 8192, 32768, 65536, 131072}) {
+        test_cases.emplace_back(new test_prism_q4_attention(128, 128, 2, {16, 1}, kv, 1,
+                true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q4_0, GGML_TYPE_Q4_0, {0, 2, 1, 3}, false));
+    }
     // prefill-shaped cases with long KV (nb >= 32, kv >= 1024): covers the
     // XMX/GEMM-accelerated SYCL FA path which only activates for these shapes.
     for (int kv : { 1024, 2048, }) {

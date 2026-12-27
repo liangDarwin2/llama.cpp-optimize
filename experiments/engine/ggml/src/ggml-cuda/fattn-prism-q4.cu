@@ -3602,10 +3602,14 @@ bool ggml_cuda_prism_q4_decode_supported(const ggml_tensor * dst) {
     memcpy(&max_bias,(const float *) dst->op_params+1,sizeof(float));
     memcpy(&softcap,(const float *) dst->op_params+2,sizeof(float));
     if (max_bias != 0 || softcap != 0 || ggml_get_op_params_i32(dst,4) != 0) return false;
-    return q->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
-        q->ne[0] == 256 && k->ne[0] == 256 && v->ne[0] == 256 &&
-        q->ne[1] >= 1 && (q->ne[1] <= 2 || bonsai) && q->ne[3] == 1 && k->ne[3] == 1 && v->ne[3] == 1 &&
-        k->ne[2] > 0 && q->ne[2] == 6*k->ne[2] && v->ne[2] == k->ne[2] &&
+    // Puli global layers: sixteen Q heads share one pair of Q4 K/V heads.
+    // The small SWA cache and multi-token prefill retain the default dispatch.
+    const bool puli = !bonsai && q->ne[0] == 128 && k->ne[0] == 128 && v->ne[0] == 128 &&
+        q->ne[1] == 1 && q->ne[2] == 32 && k->ne[2] == 2 && k->ne[1] >= 4096;
+    const bool prism = q->ne[0] == 256 && k->ne[0] == 256 && v->ne[0] == 256 &&
+        q->ne[1] >= 1 && (q->ne[1] <= 2 || bonsai) && k->ne[2] > 0 && q->ne[2] == 6*k->ne[2];
+    return (puli || prism) && q->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+        q->ne[3] == 1 && k->ne[3] == 1 && v->ne[3] == 1 && v->ne[2] == k->ne[2] &&
         k->ne[1] == v->ne[1] && k->ne[1] % 256 == 0 &&
         mask->type == GGML_TYPE_F16 && mask->ne[2] == 1 && mask->ne[3] == 1 && mask->ne[0] == k->ne[1] && mask->ne[1] >= q->ne[1] &&
         k->type == GGML_TYPE_Q4_0 && v->type == GGML_TYPE_Q4_0 &&
@@ -3616,6 +3620,10 @@ bool ggml_cuda_prism_q4_decode_supported(const ggml_tensor * dst) {
 void ggml_cuda_prism_q4_decode(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
     GGML_ASSERT(ggml_cuda_prism_q4_decode_supported(dst));
+    if (dst->src[0]->ne[0] == 128) {
+        prism_q4_decode::ggml_cuda_flash_attn_ext_mma_f16_case<128,128,1,16,GGML_TYPE_Q4_0>(ctx,dst);
+        return;
+    }
     static const bool reported = [] {
         GGML_LOG_INFO("Native Q4 attention (head dimension 256, GQA 6) enabled\n");
         return true;

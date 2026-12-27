@@ -162,7 +162,8 @@ static bool ggml_cuda_op_fwht_impl(ggml_backend_cuda_context & ctx, const ggml_t
     const ggml_cuda_kernel_launch_params launch_params =
         ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
 
-    const float scale = 1 / sqrtf(n);
+    // The Puli Hadamard matrices store the normalization rounded to binary16.
+    const float scale = dst->src[0]->type == GGML_TYPE_F16 && n == 512 ? 0.044189453125f : 1 / sqrtf(n);
 
     switch (n) {
         case 64:
@@ -217,7 +218,8 @@ bool ggml_cuda_op_mul_mat_use_fwht(const struct ggml_tensor * op) {
     const struct ggml_tensor * b = op->src[1];
 
     return op->op == GGML_OP_MUL_MAT && ggml_get_op_params_i32(op, 1) == GGML_HINT_SRC0_IS_HADAMARD &&
-           a->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 &&
+           (a->type == GGML_TYPE_F32 || (a->type == GGML_TYPE_F16 && a->ne[0] == 512)) &&
+           op->type == GGML_TYPE_F32 &&
            (b->type == GGML_TYPE_F32 || b->type == GGML_TYPE_F16) && ggml_is_contiguous(b) && ggml_is_contiguous(op) &&
            ggml_are_same_shape(b, op);
 }

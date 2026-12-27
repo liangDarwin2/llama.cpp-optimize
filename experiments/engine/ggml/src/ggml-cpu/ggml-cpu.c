@@ -420,6 +420,12 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
         .vec_dot_type             = GGML_TYPE_Q8_K,
         .nrows                    = 1,
     },
+    [GGML_TYPE_TQ1_G] = {
+        .from_float               = quantize_row_tq1_g,
+        .vec_dot                  = ggml_vec_dot_tq1_g_q8_K,
+        .vec_dot_type             = GGML_TYPE_Q8_K,
+        .nrows                    = 1,
+    },
     [GGML_TYPE_TQ2_0] = {
         .from_float               = quantize_row_tq2_0,
         .vec_dot                  = ggml_vec_dot_tq2_0_q8_K,
@@ -1326,7 +1332,9 @@ void ggml_compute_forward_mul_mat(
             (((src0->type == GGML_TYPE_IQ2_S || src0->type == GGML_TYPE_IQ3_XXS ||
                src0->type == GGML_TYPE_IQ3_S) &&
               ((k == 6656 && m == 19968) || (k == 19968 && m == 6656))) ||
-             ((src0->type == GGML_TYPE_IQ3_S || src0->type == GGML_TYPE_Q6_K) && k == 6656 && m == 202048));
+             ((src0->type == GGML_TYPE_IQ3_S || src0->type == GGML_TYPE_Q6_K ||
+               (src0->type == GGML_TYPE_Q4_1 && cols == 1 && dst->op_params[2] == GGML_MUSE_SPLIT_TAG)) &&
+              k == 6656 && m == 202048));
     }
 #endif
     if (!muse_rows && ggml_compute_forward_mul_mat_tiled(params, dst)) {
@@ -1443,10 +1451,10 @@ UseGgmlGemm1:;
     }
 
 #if defined(__AVX2__) && defined(__AVXVNNI__)
-    // Launch the GPU suffix from the pool owner while all Q8_K blocks are
+    // Launch the GPU suffix from the pool owner while the quantized activations are
     // still hot. The existing quantization barrier publishes the result.
     struct ggml_muse_head * head = NULL;
-    if (muse_rows && vec_dot_type == GGML_TYPE_Q8_K && ne01 == 202048 && ne11 == 1 && dst->op_params[2] == GGML_MUSE_SPLIT_TAG) {
+    if (muse_rows && ne01 == 202048 && ne11 == 1 && dst->op_params[2] == GGML_MUSE_SPLIT_TAG) {
         head = (struct ggml_muse_head *) dst->extra;
         if (head && ith == 0) {
             ggml_backend_tensor_set(head->input, src1->data, 0, ggml_nbytes(head->input));
@@ -1465,7 +1473,7 @@ UseGgmlGemm1:;
     ggml_barrier(params->threadpool);
 
 #if defined(__AVX2__) && defined(__AVXVNNI__)
-    if (muse_rows && vec_dot_type == GGML_TYPE_Q8_K) {
+    if (muse_rows && (vec_dot_type == GGML_TYPE_Q8_K || src0->type == GGML_TYPE_Q4_1)) {
         // Smaller tiles balance the two core types. current_chunk starts at nth above.
         const int cpu_rows = (int) (ne01 - (head && head->active ? head->output->ne[0] : 0));
         const int grain = ne00 == 6656 ? 128 : 48;
@@ -1475,7 +1483,13 @@ UseGgmlGemm1:;
             const block_q8_K * y = (const block_q8_K *) params->wdata;
             const int rows = MIN(grain, cpu_rows - first);
             float * out = (float *) dst->data + first;
-            if (ne11 == 1) {
+            if (src0->type == GGML_TYPE_Q4_1) {
+                // Puli output projection uses Q8_1 activations, not the IQ3/Q6 layout.
+                for (int row = 0; row < rows; ++row) {
+                    ggml_vec_dot_q4_1_q8_1((int) ne00, out + row, 0,
+                        (const char *) weights + row*nb01, 0, params->wdata, 0, 1);
+                }
+            } else if (ne11 == 1) {
                 ggml_muse_glimmer_rows(out, weights, y, rows, src0->type, (int) ne00);
             } else {
                 for (int col = 0; col < ne11; col += 4) {
@@ -1495,8 +1509,12 @@ UseGgmlGemm1:;
                 double aa = 0, ab = 0, bb = 0;
                 for (int i = 0; i < ne01 - cpu_rows; i += 173) {
                     float ref;
-                    ggml_muse_glimmer_rows(&ref, (const char *) src0->data + (cpu_rows+i)*nb01,
-                                          (const block_q8_K *) params->wdata, 1, src0->type, (int) ne00);
+                    const char * row = (const char *) src0->data + (cpu_rows+i)*nb01;
+                    if (src0->type == GGML_TYPE_Q4_1) {
+                        ggml_vec_dot_q4_1_q8_1((int) ne00, &ref, 0, row, 0, params->wdata, 0, 1);
+                    } else {
+                        ggml_muse_glimmer_rows(&ref, row, (const block_q8_K *) params->wdata, 1, src0->type, (int) ne00);
+                    }
                     aa += ref*ref;
                     ab += ref*logits[i];
                     bb += logits[i]*logits[i];

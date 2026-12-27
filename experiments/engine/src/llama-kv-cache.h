@@ -305,7 +305,7 @@ private:
 
     friend class llama_kv_cache_context;
     // 0: all prefix views inactive, 1: medium only, 2: medium and short.
-    static constexpr uint32_t prefix_short = 34*1024;
+    static constexpr uint32_t prefix_short = 33*1024;
     static constexpr uint32_t prefix_medium = 2*prefix_short;
     // True only while the short Muse output cache owns the unused suffix.
     std::shared_ptr<struct muse_head_cache> muse_head;

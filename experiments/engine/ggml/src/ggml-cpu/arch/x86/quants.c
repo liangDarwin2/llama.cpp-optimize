@@ -952,6 +952,38 @@ void ggml_vec_dot_q4_1_q8_1(int n, float * GGML_RESTRICT s, size_t bs, const voi
     const block_q4_1 * GGML_RESTRICT x = vx;
     const block_q8_1 * GGML_RESTRICT y = vy;
 
+#if defined(__AVX2__) && defined(__AVXVNNI__) && (defined(__F16C__) || defined(_MSC_VER))
+    // Puli vocabulary projection: convert four affine scale pairs at once,
+    // and break the 208-block dependency chain into four independent sums.
+    if (n == 6656) {
+        __m256 a0 = _mm256_setzero_ps(), a1 = a0, a2 = a0, a3 = a0, offsets = a0;
+        for (int b = 0; b < nb; b += 4) {
+            int xs[4], ys[4];
+            for (int j = 0; j < 4; ++j) {
+                memcpy(&xs[j], x+b+j, sizeof(int));
+                memcpy(&ys[j], y+b+j, sizeof(int));
+            }
+            const __m256 sx = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *) xs));
+            const __m256 sy = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *) ys));
+            const __m256 dm = _mm256_mul_ps(sx, sy);
+            offsets = _mm256_add_ps(offsets, dm);
+#define PULI_ACC(J, ACC) do { \
+            const __m256i in = _mm256_loadu_si256((const __m256i *) y[b+J].qs); \
+            const __m256 dot = mul_sum_us8_pairs_float(bytes_from_nibbles_32(x[b+J].qs), in); \
+            ACC = _mm256_fmadd_ps(dot, _mm256_permutevar8x32_ps(dm, _mm256_set1_epi32(2*J)), ACC); \
+        } while (0)
+            PULI_ACC(0, a0);
+            PULI_ACC(1, a1);
+            PULI_ACC(2, a2);
+            PULI_ACC(3, a3);
+#undef PULI_ACC
+        }
+        const __m256 sums = _mm256_add_ps(_mm256_add_ps(a0,a1), _mm256_add_ps(a2,a3));
+        *s = hsum_float_8(_mm256_add_ps(sums, _mm256_blend_ps(_mm256_setzero_ps(), offsets, 0xaa)));
+        return;
+    }
+#endif
+
     int ib = 0;
 
 #if defined(__AVX2__) || defined(__AVX__)
@@ -1548,6 +1580,89 @@ void ggml_vec_dot_q8_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const voi
     }
 
     *s = sumf;
+}
+
+// Loyal Puli ternary (TQ1_G). The trit decoding is TQ1_0's; the sums are kept per 16 weights for the gains.
+void ggml_vec_dot_tq1_g_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+#if defined(__AVX2__)
+    assert(nrc == 1);
+    UNUSED(nrc); UNUSED(bx); UNUSED(by); UNUSED(bs);
+
+    const block_tq1_g * GGML_RESTRICT x = vx;
+    const block_q8_K  * GGML_RESTRICT y = vy;
+    const int nb = n / QK_K;
+
+    const __m256  gain4     = _mm256_setr_ps(0.62f, 0.86f, 1.12f, 1.48f, 0.62f, 0.86f, 1.12f, 1.48f);
+    // the hadd tree below leaves chunk sums in the order 0,2,4,6,1,3,5,7 (and 8,10,...)
+    const __m256i shifts_lo = _mm256_setr_epi32( 0,  4,  8, 12,  2,  6, 10, 14);
+    const __m256i shifts_hi = _mm256_setr_epi32(16, 20, 24, 28, 18, 22, 26, 30);
+    const __m256i order     = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
+    const __m256i ones16    = _mm256_set1_epi16(1);
+    const __m256i three     = _mm256_set1_epi32(3);
+
+    __m256 acc = _mm256_setzero_ps();
+
+    for (int i = 0; i < nb; ++i) {
+        __m256i u[8];
+        {
+            __m256i qx0 = _mm256_loadu_si256((const __m256i *) (x[i].qs));
+            __m256i qx1 = _mm256_add_epi8(qx0, _mm256_add_epi8(qx0, qx0));
+            __m256i qx2 = _mm256_add_epi8(_mm256_and_si256(_mm256_slli_epi16(qx0, 3), _mm256_set1_epi8(-8)), qx0);
+            __m256i qx3 = _mm256_add_epi8(_mm256_and_si256(_mm256_slli_epi16(qx1, 3), _mm256_set1_epi8(-8)), qx1);
+            __m256i qx4 = _mm256_add_epi8(_mm256_and_si256(_mm256_slli_epi16(qx2, 3), _mm256_set1_epi8(-8)), qx2);
+            u[0] = qx0; u[1] = qx1; u[2] = qx2; u[3] = qx3; u[4] = qx4;
+        }
+        {
+            __m128i qx0 = _mm_loadu_si128((const __m128i *) (x[i].qs + 32));
+            uint32_t qh;
+            memcpy(&qh, x[i].qh, sizeof(qh));
+            __m256i qx5_l = _mm256_cvtepu8_epi16(_mm_set1_epi32(qh));
+            __m128i qx1 = _mm_add_epi8(qx0, _mm_add_epi8(qx0, qx0));
+            __m128i qx2 = _mm_add_epi8(_mm_and_si128(_mm_slli_epi16(qx0, 3), _mm_set1_epi8(-8)), qx0);
+            __m128i qx3 = _mm_add_epi8(_mm_and_si128(_mm_slli_epi16(qx1, 3), _mm_set1_epi8(-8)), qx1);
+            __m128i qx4 = _mm_add_epi8(_mm_and_si128(_mm_slli_epi16(qx2, 3), _mm_set1_epi8(-8)), qx2);
+            qx5_l = _mm256_mullo_epi16(qx5_l, _mm256_set_epi16(27, 27, 27, 27, 9, 9, 9, 9, 3, 3, 3, 3, 1, 1, 1, 1));
+            qx5_l = _mm256_and_si256(qx5_l, _mm256_set1_epi16(0xFF));
+            __m128i qx5 = _mm_packus_epi16(_mm256_castsi256_si128(qx5_l), _mm256_extracti128_si256(qx5_l, 1));
+            u[5] = MM256_SET_M128I(qx1, qx0);
+            u[6] = MM256_SET_M128I(qx3, qx2);
+            u[7] = MM256_SET_M128I(qx5, qx4);
+        }
+
+        __m256i m[8];
+        for (int v = 0; v < 8; ++v) {
+            // trit + 1 = top two bits of 3q (TQ1_0's halving-add form)
+            __m256i t = _mm256_subs_epu8(u[v], _mm256_set1_epi8(1));
+            t = _mm256_avg_epu8(t, _mm256_avg_epu8(t, _mm256_setzero_si256()));
+            t = _mm256_and_si256(_mm256_srli_epi16(t, 6), _mm256_set1_epi8(3));
+            const __m256i qy = _mm256_loadu_si256((const __m256i *) (y[i].qs + 32*v));
+            m[v] = _mm256_madd_epi16(_mm256_maddubs_epi16(t, qy), ones16);
+        }
+        const __m256i s_lo = _mm256_hadd_epi32(_mm256_hadd_epi32(m[0], m[1]), _mm256_hadd_epi32(m[2], m[3]));
+        const __m256i s_hi = _mm256_hadd_epi32(_mm256_hadd_epi32(m[4], m[5]), _mm256_hadd_epi32(m[6], m[7]));
+
+        const __m256i bsums = _mm256_loadu_si256((const __m256i *) y[i].bsums);
+        const __m256i b_lo  = _mm256_permutevar8x32_epi32(_mm256_cvtepi16_epi32(_mm256_castsi256_si128(bsums)),      order);
+        const __m256i b_hi  = _mm256_permutevar8x32_epi32(_mm256_cvtepi16_epi32(_mm256_extracti128_si256(bsums, 1)), order);
+
+        uint32_t g32;
+        memcpy(&g32, x[i].g, sizeof(g32));
+        const __m256i g = _mm256_set1_epi32((int) g32);
+        const __m256 gain_lo = _mm256_permutevar8x32_ps(gain4, _mm256_and_si256(_mm256_srlv_epi32(g, shifts_lo), three));
+        const __m256 gain_hi = _mm256_permutevar8x32_ps(gain4, _mm256_and_si256(_mm256_srlv_epi32(g, shifts_hi), three));
+
+        const __m256 f_lo = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_sub_epi32(s_lo, b_lo)), gain_lo);
+        const __m256 f_hi = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_sub_epi32(s_hi, b_hi)), gain_hi);
+
+        const float d = y[i].d;
+        acc = _mm256_add_ps(acc, _mm256_mul_ps(f_lo, _mm256_set1_ps(d * tq1_g_scale_cpu[x[i].s[0]])));
+        acc = _mm256_add_ps(acc, _mm256_mul_ps(f_hi, _mm256_set1_ps(d * tq1_g_scale_cpu[x[i].s[1]])));
+    }
+
+    *s = hsum_float_8(acc);
+#else
+    ggml_vec_dot_tq1_g_q8_K_generic(n, s, bs, vx, bx, vy, by, nrc);
+#endif
 }
 
 void ggml_vec_dot_tq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {

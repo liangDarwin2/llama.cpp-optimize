@@ -19,6 +19,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -3330,6 +3331,23 @@ ggml_tensor * llm_graph_context::build_attn_mha(
         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
         ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
         ggml_prec_set_acc(cur, GGML_PREC_F32);
+
+        // For a single query, run attention beside the optional host KV
+        // instead of copying both full Q4 tensors to CUDA on every step.
+        // Batched prefill still uses CUDA. Other models keep normal scheduling.
+        if (q->ne[1] == 1 && q->ne[0] == 256 && q->ne[2] == 24 &&
+            k->type == GGML_TYPE_Q4_0 && v->type == GGML_TYPE_Q4_0 &&
+            k->ne[2] == 4 && !kv_rows && !sinks && !bias_table && backend_cpu &&
+            model.arch == LLM_ARCH_QWEN35 && cparams.n_ctx == 65536) {
+            const char * tail = std::getenv("LLAMA_BONSAI_CPU_KV");
+            const auto host = [](const ggml_tensor * t) {
+                const auto * base = t->view_src ? t->view_src : t;
+                return base->buffer && ggml_backend_buffer_is_host(base->buffer);
+            };
+            if (tail && std::strcmp(tail, "1") == 0 && host(k) && host(v)) {
+                ggml_backend_sched_set_tensor_backend(sched, cur, backend_cpu);
+            }
+        }
 
         if (bias_table) {
             ggml_flash_attn_ext_add_indexed_bias(cur, bias_table, bias_indices);
