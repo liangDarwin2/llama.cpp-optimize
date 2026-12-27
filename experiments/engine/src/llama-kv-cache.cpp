@@ -1,4 +1,11 @@
 #include "llama-kv-cache.h"
+#include "hkv-lite.h"
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "../ggml/src/ggml-muse-head.h"
 #include "ggml-alloc.h"
 
@@ -165,6 +172,49 @@ llama_kv_cache::llama_kv_cache(
 
     const bool is_mla = hparams.is_mla();
     bool bonsai_cpu_tail = false;
+    const bool mini = model.arch == LLM_ARCH_INKLING2_LOOP && hparams.n_embd == 2304 &&
+        hparams.n_expert == 128 && n_layer == 48 && !n_swa && !other;
+    hkv::config hcfg(mini);
+    const bool enable_hkv = mini && hcfg.layers > 0;
+    ggml_backend_buffer_type_t hkv_pinned = nullptr;
+    if (enable_hkv) {
+        if (n_seq_max != 1 || !offload || v_trans || type_v != type_k ||
+                (type_k != GGML_TYPE_Q4_0 && type_k != GGML_TYPE_Q8_0) ||
+                hparams.n_relative_extent != 1024 || is_mla) {
+            throw std::runtime_error("HKV requires single-sequence Inkling Mini with GPU FA and matching Q4_0/Q8_0");
+        }
+        const uint64_t rows = 2*ggml_row_size(type_k, 1024)*uint64_t(kv_size);
+        const uint64_t blocks = kv_size/hkv::block;
+        const uint64_t groups = (blocks+hkv::fanout-1)/hkv::fanout;
+        const uint64_t boxes = hcfg.sparse ? hkv::heads*(
+                (blocks+groups)*(sizeof(hkv::box)+2*sizeof(int)) +
+                (3*blocks+groups)*sizeof(hkv::score)+sizeof(hkv::index)) : 0;
+        const uint64_t bytes = (rows + boxes + hkv::mib)*hcfg.layers;
+        uint64_t limit = hcfg.budget*hkv::mib;
+#if defined(_WIN32)
+        MEMORYSTATUSEX mem = {};
+        mem.dwLength = sizeof(mem);
+        if (!GlobalMemoryStatusEx(&mem)) throw std::runtime_error("HKV memory pressure check failed");
+        const uint64_t avail = std::min(mem.ullAvailPhys, mem.ullAvailPageFile);
+        const uint64_t reserve = 3072*hkv::mib;
+        limit = std::min(limit, avail > reserve ? avail - reserve : uint64_t(0));
+#endif
+        if (bytes > limit) {
+            throw std::runtime_error("HKV RAM limit exceeded; reduce --hkv-layers or --ctx-size (no SSD spill)");
+        }
+        // Allocate the canonical quantized rows directly in the CUDA host
+        // pool. No second pinned copy, per-token registration or extra stream
+        // synchronization. Cap this separately from the general RAM budget.
+        const int pin_mib = hkv::option("LLAMA_HKV_PIN_MIB", 0, 0, 384);
+        if (pin_mib && rows*hcfg.layers <= pin_mib*hkv::mib && !hcfg.sparse) {
+            auto * dev = model.dev_layer(0);
+            if (dev && !std::strcmp(ggml_backend_dev_name(dev), "CUDA0")) {
+                hkv_pinned = ggml_backend_dev_host_buffer_type(dev);
+            }
+        }
+        if (!no_alloc) LLAMA_LOG_INFO("HKV layers=%d host_pool_bound=%zu MiB limit=%zu MiB sparse=%d prefill=%d SSD=0\n",
+                hcfg.layers, size_t(bytes/hkv::mib), size_t(limit/hkv::mib), hcfg.sparse, hcfg.prefill);
+    }
 
     for (uint32_t il = 0; il < n_layer; il++) {
         if (!hparams.has_kv(il)) {
@@ -251,6 +301,18 @@ llama_kv_cache::llama_kv_cache(
             throw std::runtime_error("unsupported Bonsai KV layer layout");
         }
         auto * const device_buft = buft;
+        if (enable_hkv && !no_alloc && std::strcmp(dev_name, "CUDA0") != 0) {
+            throw std::runtime_error("HKV requires all attention layers on CUDA0; use -ngl 99 and place only experts on CPU");
+        }
+        if (enable_hkv && index < size_t(hcfg.layers)) {
+            if (hparams.is_swa(il) || hparams.n_head(il) != 24 || hparams.n_head_kv(il) != 8 ||
+                    n_embd_k_gqa != 1024 || n_embd_v_gqa != 1024) {
+                throw std::runtime_error("HKV unsupported global layer layout");
+            }
+            hkv_layers.emplace(il, std::make_shared<hkv::layer>(hcfg, il, no_alloc ? 0 : kv_size));
+            buft = hkv_pinned ? hkv_pinned : ggml_backend_cpu_buffer_type();
+            dev_name = "CPU";
+        }
         if ((tiered && index >= gpu_layers) || (bonsai_cpu_tail && index >= 14)) {
             buft = ggml_backend_cpu_buffer_type();
             dev_name = "CPU";
@@ -328,6 +390,10 @@ llama_kv_cache::llama_kv_cache(
     // allocate the tensors and initialize the buffers to avoid NaNs in the padding
     for (auto & [buft, ctx] : ctx_map) {
         ggml_backend_buffer_t buf = ctxs_bufs.emplace(std::move(ctx), buft, "kv cache");
+        if (!no_alloc && buft == hkv_pinned) {
+            LLAMA_LOG_INFO("HKV host pool=%s size=%.2f MiB\n", ggml_backend_buffer_name(buf),
+                    double(ggml_backend_buffer_get_size(buf))/hkv::mib);
+        }
 
         LLAMA_LOG_INFO("%s: %10s KV buffer size = %8.2f MiB\n", __func__, ggml_backend_buffer_name(buf), ggml_backend_buffer_get_size(buf)/1024.0/1024.0);
     }
@@ -439,7 +505,8 @@ void llama_kv_cache::init_rotation(const char * name_tag) {
                 continue;
             }
 
-            const auto buft = ggml_backend_buffer_get_type(cache->buffer);
+            const auto buft = hkv_layers.count(layer.il) ?
+                    ggml_backend_dev_buffer_type(model.dev_layer(layer.il)) : ggml_backend_buffer_get_type(cache->buffer);
             auto & ctx = ctx_map[buft];
             if (!ctx) {
                 ggml_init_params params = { 2*layers.size()*ggml_tensor_overhead(), nullptr, true };
@@ -691,7 +758,12 @@ ggml_tensor * llama_kv_cache_context::prepare_muse_head(
     return dst;
 }
 
+void llama_kv_cache::invalidate_hkv() {
+    for (auto & it : hkv_layers) ++it.second->generation;
+}
+
 void llama_kv_cache::clear(bool data) {
+    invalidate_hkv();
     if (data) {
         muse_staged = false; // buffer_clear below covers the entire suffix
     }
@@ -709,6 +781,7 @@ void llama_kv_cache::clear(bool data) {
 }
 
 bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
+    invalidate_hkv();
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
         return true;
@@ -766,6 +839,7 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
 }
 
 void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
+    invalidate_hkv();
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
         return;
@@ -858,6 +932,7 @@ void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, ll
 }
 
 void llama_kv_cache::seq_keep(llama_seq_id seq_id) {
+    invalidate_hkv();
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
         return;
@@ -885,6 +960,7 @@ void llama_kv_cache::seq_keep(llama_seq_id seq_id) {
 }
 
 void llama_kv_cache::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, llama_pos shift) {
+    invalidate_hkv();
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
         return;
@@ -935,6 +1011,7 @@ void llama_kv_cache::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, ll
 }
 
 void llama_kv_cache::seq_div(llama_seq_id seq_id, llama_pos p0, llama_pos p1, int d) {
+    invalidate_hkv();
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
         return;
@@ -2812,6 +2889,7 @@ void llama_kv_cache::state_read_sinfo(
   llama_state_seq_flags   flags,
       slot_info_vec_t *   sinfos_out,
 const slot_info_vec_t *   sinfos_in) {
+    invalidate_hkv();
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
         return;

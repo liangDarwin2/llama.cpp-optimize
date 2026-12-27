@@ -13,6 +13,7 @@ struct llama_cparams;
 struct llama_hparams;
 struct llama_model;
 struct llama_context;
+namespace hkv { struct layer; }
 
 //
 // llama_kv_cache
@@ -312,6 +313,8 @@ private:
     bool muse_staged = false;
     void muse_release();
     bool tiered = false;
+    std::unordered_map<int32_t, std::shared_ptr<hkv::layer>> hkv_layers;
+    void invalidate_hkv();
     int prefix_level = 0;
     void copy_prefix(int from, int to) const;
 
@@ -449,6 +452,11 @@ public:
     //
 
     void select_kv_tier(ggml_backend_sched_t sched) const;
+    bool has_hkv() const { return !kv->hkv_layers.empty(); }
+    hkv::layer * hkv_layer(int32_t il) const {
+        auto it = kv->hkv_layers.find(il);
+        return it == kv->hkv_layers.end() ? nullptr : it->second.get();
+    }
     ggml_tensor * prepare_muse_head(ggml_backend_sched_t sched, ggml_cgraph * gf, bool decode) const;
     uint32_t get_n_kv() const;
     uint32_t get_n_kv_pos_contiguous() const;

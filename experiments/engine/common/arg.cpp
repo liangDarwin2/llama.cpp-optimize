@@ -2417,6 +2417,27 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.no_host = true;
         }
     ).set_env("LLAMA_ARG_NO_HOST"));
+    // Process-wide switches, shared with llama-bench via the same environment.
+    static const auto set_hkv = [](const char * key, const std::string & value) {
+        if (value.empty()) throw std::invalid_argument(key);
+#ifdef _WIN32
+        if (_putenv_s(key, value.c_str()) != 0) throw std::invalid_argument(key);
+#else
+        if (setenv(key, value.c_str(), 1) != 0) throw std::invalid_argument(key);
+#endif
+    };
+    add_opt(common_arg({"--hkv-mode"}, "MODE", "Inkling Mini KV placement: off or ram-only (opt in)",
+        [](common_params &, const std::string & v) { set_hkv("LLAMA_HKV_MODE", v); }));
+    add_opt(common_arg({"--hkv-layers"}, "N", "global slots in RAM (0-8, default 3 when enabled)",
+        [](common_params &, const std::string & v) { set_hkv("LLAMA_HKV_LAYERS", v); }));
+    add_opt(common_arg({"--hkv-ram-mib"}, "N", "RAM pool ceiling in MiB (1-2048, default 1024)",
+        [](common_params &, const std::string & v) { set_hkv("LLAMA_HKV_RAM_MIB", v); }));
+    add_opt(common_arg({"--hkv-pin-mib"}, "N", "use CUDA pinned RAM if the full host KV fits (0-384 MiB, default 0)",
+        [](common_params &, const std::string & v) { set_hkv("LLAMA_HKV_PIN_MIB", v); }));
+    add_opt(common_arg({"--hkv-policy"}, "POLICY", "full (default), decode, chunk (experimental), scan (exhaustive page ranking)",
+        [](common_params &, const std::string & v) { set_hkv("LLAMA_HKV_POLICY", v); }));
+    add_opt(common_arg({"--hkv-refresh"}, "N", "0 for adaptive, 1-32 for fixed decode refresh",
+        [](common_params &, const std::string & v) { set_hkv("LLAMA_HKV_REFRESH", v); }));
     add_opt(common_arg(
         {"-ctk", "--cache-type-k"}, "TYPE",
         string_format(

@@ -8,6 +8,7 @@
 #include "llama-io.h"
 #include "llama-memory.h"
 #include "llama-memory-hybrid.h"
+#include "llama-memory-hybrid-iswa.h"
 #include "llama-kv-cache-iswa.h"
 #include "llama-mmap.h"
 #include "llama-model.h"
@@ -24,6 +25,13 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 //
 // llama_context
@@ -1844,6 +1852,22 @@ bool llama_context::set_adapter_cvec(
 }
 
 llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+#ifdef _WIN32
+    // Check before any of the attention, SWA and convolution caches advance.
+    if (model.arch == LLM_ARCH_INKLING2_LOOP) {
+        const auto * hybrid = dynamic_cast<const llama_memory_hybrid_iswa_context *>(mctx);
+        if (hybrid && hybrid->get_attn()->get_base()->has_hkv()) {
+            MEMORYSTATUSEX memory = {};
+            memory.dwLength = sizeof(memory);
+            if (!GlobalMemoryStatusEx(&memory) ||
+                    std::min(memory.ullAvailPhys, memory.ullAvailPageFile) < (1536ULL << 20)) {
+                LLAMA_LOG_ERROR("HKV stopped before ubatch: less than 1536 MiB RAM/commit headroom or memory status unavailable\n");
+                ret = GGML_STATUS_ALLOC_FAILED;
+                return nullptr;
+            }
+        }
+    }
+#endif
     if (mctx && !mctx->apply()) {
         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
         ret = GGML_STATUS_FAILED;

@@ -376,6 +376,8 @@ if (GGML_METAL AND NOT GGML_BACKEND_DL)
 endif()
 
 llama_build(test-backend-ops.cpp LINK ggml Threads::Threads)
+llama_build_and_test(test-hkv-lite.cpp LABEL behavior LINK ggml)
+llama_build(test-hkv-inkling.cpp LINK llama ggml)
 
 llama_build_and_test(test-backend-tensor.cpp LINK ggml)
 llama_build_and_test(test-sleep.cpp LINK ggml)

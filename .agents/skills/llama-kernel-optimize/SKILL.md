@@ -1,6 +1,6 @@
 ---
 name: llama-kernel-optimize
-description: 为新模型定位并优化推理算子，适用于 CPU SIMD、CUDA、GGML 及其他推理后端。按真实张量和硬件选择 GEMV/GEMM、专家路由、分组注意力、图融合或输出投影并行的方法，提供可移植的参考计算、边界测试和性能验收流程。
+description: 为模型定位并优化 CPU SIMD、CUDA、GGML 等推理算子，按实际张量和硬件选择 GEMV/GEMM、专家路由、分组注意力、图融合或输出投影并行。也适用于 HorizonKV-Lite 长上下文 KV 放置、RAM-only、Prefill 和 Decode 的速度与质量验证。
 ---
 
 # 新模型的推理算子优化
@@ -48,6 +48,7 @@ description: 为新模型定位并优化推理算子，适用于 CPU SIMD、CUDA
 | 同一输入被量化两次，或小算子之间反复落地 | 共享一次转换，或让同一工作组完成生产和消费 | [图融合与异构投影](references/fusion-methods.md) |
 | 大输出层拖慢逐字生成 | 测两侧速度和固定开销，按完整输出行切分 | [图融合与异构投影](references/fusion-methods.md) |
 | 多个查询头重复读取同一输入，长序列线程不足 | 按共享头组复用，按序列分片，合并局部 softmax | [分组注意力](references/attention-methods.md) |
+| 长上下文 KV 占满显存，或主机上传拖慢 Decode | 固定全历史和量化，先测 KV 与专家放置，再单独改变 Prefill 微批 | [HorizonKV-Lite 与 256K RAM-only](references/horizonkv.md) |
 
 若目标模型没有对应结构，跳过该方法。遇到新算子也沿用“写清数学定义 → 找重复工作 → 改循环或数据流 → 限定适用范围 → 做对照”的步骤。不要照抄案例中的型号、维度、开关或阈值。
 

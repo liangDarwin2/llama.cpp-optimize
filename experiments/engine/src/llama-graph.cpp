@@ -1605,6 +1605,10 @@ bool llm_graph_input_mem_hybrid_iswa_rel::can_reuse(const llm_graph_params & par
         uint32_t n[2];
         bool     use_pos[2];
         get_n_kv_banded(attn_ctx, params.ubatch, n, use_pos);
+        if (hkv_contiguous) {
+            res &= params.ubatch.pos && params.ubatch.n_tokens &&
+                attn_ctx->get_base()->get_n_kv_pos_contiguous() == uint32_t(params.ubatch.pos[params.ubatch.n_tokens-1] + 1);
+        }
         for (int i = 0; i < 2; ++i) {
             res &= n[i] == n_kv_banded[i];
             res &= use_pos[i] == (self_k_pos[i] != nullptr);

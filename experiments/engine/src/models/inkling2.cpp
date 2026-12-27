@@ -1,5 +1,6 @@
 #include "models.h"
 #include "../llama-memory-hybrid-iswa.h"
+#include "../hkv-lite.h"
 
 #include <algorithm>
 #include <cstring>
@@ -394,6 +395,7 @@ ggml_tensor * llama_model_inkling2::graph::build_inputs() {
     decode_banded = n_tokens == 1 && cparams.n_seq_max == 1 && (tk == tv ?
         tk == GGML_TYPE_Q4_1 || tk == GGML_TYPE_Q5_0 || tk == GGML_TYPE_Q5_1 :
         tk == GGML_TYPE_Q8_0 && (tv == GGML_TYPE_Q4_0 || tv == GGML_TYPE_F16));
+    decode_banded |= n_tokens == 1 && base->has_hkv();
     inp->banded     = cparams.flash_attn && inkling2_banded_enabled() && (n_tokens > 1 || decode_banded);
     inp->banded_pad = n_tokens <= n_tokens_banded_min;
     // the cells of several sequences, or of a wrapped cache, are not the positions: the banded attention then
@@ -599,6 +601,30 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
             ggml_backend_dev_t dev = model.dev_layer(il);
             const char * reg = dev ? ggml_backend_reg_name(ggml_backend_dev_backend_reg(dev)) : "";
             const bool causal = !is_swa && banded_causal && (strcmp(reg, "CUDA") == 0 || strcmp(reg, "CPU") == 0);
+            auto * archive = !is_swa ? cache->hkv_layer(il) : nullptr;
+            const int64_t active = hkv::sink + hkv::recall + hkv::recent + n_tokens;
+            int64_t skip = 0;
+            if (archive && archive->cfg.sparse && (n_tokens == 1 || archive->cfg.prefill) &&
+                    cparams.causal_attn && cparams.n_seq_max == 1 && n_kv_b >= active + hkv::block &&
+                    ubatch.pos && cache->get_n_kv_pos_contiguous() == uint32_t(ubatch.pos[n_tokens-1] + 1) &&
+                    n_kv_b - (ubatch.pos[n_tokens-1] + 1) < 256 && Qcur->type == GGML_TYPE_F32) {
+                inp->hkv_contiguous = true;
+                skip = n_kv_b - active;
+                ggml_tensor * args[] = { k_all, v_all, Qcur, attn->get_k_idxs() };
+                // Match the unpadded span used by the original FA node.
+                for (int i = 0; i < 2; ++i) {
+                    auto * t = args[i];
+                    args[i] = ggml_view_4d(ctx0, t, t->ne[0], t->ne[1], n_kv_b, 1, t->nb[1], t->nb[2], t->nb[3], 0);
+                }
+                auto * packed = ggml_custom_4d(ctx0, k_all->type, 1024, active, 2, 1, args, 4, hkv::gather, 8, archive);
+                ggml_format_name(packed, "hkv-packed-%d", il);
+                auto plane = [&](int i) {
+                    return ggml_view_4d(ctx0, packed, 128, active, 8, 1, packed->nb[1],
+                            ggml_row_size(packed->type, 128), packed->nb[2], i*packed->nb[2]);
+                };
+                k_fa = plane(0);
+                v_fa = plane(1);
+            }
             ggml_tensor * m = nullptr;
             if (!causal) {
                 ggml_tensor * mask = is_swa ? attn->self_attn_mask_swa.raw : attn->self_attn_mask.raw;
@@ -608,7 +634,8 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
                     mb = ggml_view_4d(ctx0, mask, n_kv_b, mask->ne[1], mask->ne[2], mask->ne[3],
                             mask->nb[1], mask->nb[2], mask->nb[3], 0);
                 }
-                m = mb;
+                m = skip ? ggml_view_4d(ctx0, mb, active, mb->ne[1], mb->ne[2], mb->ne[3],
+                        mb->nb[1], mb->nb[2], mb->nb[3], skip*mb->nb[0]) : mb;
             }
             // exp(s + b)/(exp(t) + sum(exp(s + b))): the dense mask b - t with a zero sink
             ggml_tensor * rel_bias = layer.attn_rel_bias;
@@ -621,12 +648,23 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
             cur = ggml_flash_attn_ext_banded(ctx0, q_fa, k_fa, v_fa, m, rel_b, 1.0f/sqrtf(n_embd_head), rel_b->ne[0]);
             ggml_flash_attn_ext_add_sinks(cur, ggml_reshape_3d(ctx0, sinks, n_head, n_tokens, 1));
             if (inp->self_k_pos[is_swa]) {
-                ggml_flash_attn_ext_banded_set_pos(cur, inp->self_k_pos[is_swa], q_pos_banded);
+                auto * kp = inp->self_k_pos[is_swa];
+                if (skip) kp = ggml_view_1d(ctx0, kp, active, skip*kp->nb[0]);
+                ggml_flash_attn_ext_banded_set_pos(cur, kp, q_pos_banded);
             }
             if (causal) {
                 ggml_flash_attn_ext_banded_set_causal(cur, true);
             }
             ggml_prec_set_acc(cur, GGML_PREC_F32);
+            if (archive && sched && !strcmp(reg, "CUDA")) {
+                for (int i = 0; i < ggml_backend_sched_get_n_backends(sched); ++i) {
+                    auto * backend = ggml_backend_sched_get_backend(sched, i);
+                    if (ggml_backend_get_device(backend) == dev) {
+                        ggml_backend_sched_set_tensor_backend(sched, cur, backend);
+                        break;
+                    }
+                }
+            }
             res->add_fused_node({LLM_FUSED_OP_FLASH_ATTN, cur, il});
             cur = ggml_reshape_2d(ctx0, cur, cur->ne[0]*cur->ne[1], cur->ne[2]*cur->ne[3]);
             cb(cur, "kqv_out", il);
@@ -716,11 +754,23 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
     }
     cur = build_norm(cur, layer.ffn_norm, nullptr, LLM_NORM_RMS, il);
 
+    // Repeated visits to a host expert otherwise keep the scheduler's
+    // temporary CUDA copy live from pass one through pass three. Distinct
+    // graph leaves alias the same immutable mapping and shorten that lifetime.
+    auto visit = [&](ggml_tensor * w) {
+        if (!messages || n_tokens <= 1 || !attn->mctx->get_base()->has_hkv() ||
+                moe_cache || (loras && !loras->empty()) || !w || !w->buffer || !ggml_backend_buffer_is_host(w->buffer)) {
+            return w;
+        }
+        ggml_tensor * alias = ggml_dup_tensor(ctx0, w);
+        *alias = *w;
+        return alias;
+    };
     cur = build_moe_ffn(cur,
             layer.ffn_gate_inp,
             nullptr,
             nullptr,
-            layer.ffn_down_exps,
+            visit(layer.ffn_down_exps),
             layer.ffn_exp_probs_b,
             hparams.n_expert,
             hparams.n_expert_used(il),
@@ -729,7 +779,7 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
             LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
             il,
             nullptr,
-            layer.ffn_gate_up_exps);
+            visit(layer.ffn_gate_up_exps));
 
     cur = convolve(cur, layer.ffn_post_conv, nullptr, state, history, recr, 2*n_embd_k_gqa + n_embd);
     ggml_build_forward_expand(gf, cur);

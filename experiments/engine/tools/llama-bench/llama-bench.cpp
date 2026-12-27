@@ -1318,6 +1318,8 @@ struct cmd_params_instance {
         cparams.embeddings      = embeddings;
         cparams.op_offload      = !no_op_offload;
         cparams.swa_full        = false;
+        // The synthetic causal test only requests the final logit row.
+        if (!embeddings && std::getenv("LLAMA_HKV_METER")) cparams.n_outputs_max = 1;
 
         return cparams;
     }
@@ -2168,6 +2170,40 @@ struct ctx_state {
     std::vector<uint8_t> buf; // the llama_context state buffer
 };
 
+// Opt-in synthetic benchmark telemetry. Never print tokens or logits.
+static bool hkv_measure(llama_context * ctx, const char * phase, int done, int total,
+                        uint64_t start, uint64_t & prev, int & counted) {
+    llama_synchronize(ctx);
+    const uint64_t now = get_time_ns();
+    const int pos = llama_memory_seq_pos_max(llama_get_memory(ctx), 0);
+    uint64_t free_mib = 0;
+#ifdef _WIN32
+    MEMORYSTATUSEX mem = {};
+    mem.dwLength = sizeof(mem);
+    if (!GlobalMemoryStatusEx(&mem)) return false;
+    free_mib = mem.ullAvailPhys >> 20;
+#endif
+    const auto * logits = llama_get_logits_ith(ctx, -1);
+    const int n = llama_vocab_n_tokens(llama_model_get_vocab(llama_get_model(ctx)));
+    if (!logits || !std::all_of(logits, logits+n, [](float x) { return std::isfinite(x); })) {
+        fprintf(stderr, "HKV non-finite or missing logits\n");
+        return false;
+    }
+    fprintf(stderr, "HKV %s %d/%d pos=%d interval=%.2f avg=%.2f t/s elapsed=%.2fs free=%llu MiB\n",
+            phase, done, total, pos, (done-counted)*1e9/(now-prev), done*1e9/(now-start),
+            (now-start)*1e-9, (unsigned long long)free_mib);
+    fflush(stderr);
+    counted = done;
+    prev = now;
+#ifdef _WIN32
+    if (free_mib < 1536) {
+        fprintf(stderr, "HKV benchmark stopped at RAM safety floor\n");
+        return false;
+    }
+#endif
+    return true;
+}
+
 static bool test_prompt(llama_context * ctx, int n_prompt, int n_batch, int n_threads) {
     llama_set_n_threads(ctx, n_threads, n_threads);
 
@@ -2177,6 +2213,9 @@ static bool test_prompt(llama_context * ctx, int n_prompt, int n_batch, int n_th
 
     std::vector<llama_token> tokens(n_batch);
 
+    const bool meter = std::getenv("LLAMA_HKV_METER") != nullptr;
+    uint64_t start = get_time_ns(), prev = start;
+    int counted = 0;
     int n_processed = 0;
 
     while (n_processed < n_prompt) {
@@ -2192,6 +2231,7 @@ static bool test_prompt(llama_context * ctx, int n_prompt, int n_batch, int n_th
             return false;
         }
         n_processed += n_tokens;
+        if (meter && !hkv_measure(ctx, "prefill", n_processed, n_prompt, start, prev, counted)) return false;
     }
 
     llama_synchronize(ctx);
@@ -2210,7 +2250,13 @@ static bool test_gen(llama_context * ctx, int n_gen, int n_threads) {
     common_batch batch(ctx);
     llama_pos pos = llama_memory_seq_pos_max(llama_get_memory(ctx), 0) + 1;
 
+    const bool meter = std::getenv("LLAMA_HKV_METER") != nullptr;
+    uint64_t start = get_time_ns(), prev = start;
+    int counted = 0;
+    std::vector<double> latency;
+    if (meter) latency.reserve(n_gen);
     for (int i = 0; i < n_gen; i++) {
+        uint64_t t0 = meter ? get_time_ns() : 0;
         batch.clear();
         batch.add(token, pos++, 0, true);
         int res = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
@@ -2219,7 +2265,17 @@ static bool test_gen(llama_context * ctx, int n_gen, int n_threads) {
             return false;
         }
         llama_synchronize(ctx);
+        if (meter) {
+            latency.push_back((get_time_ns()-t0)*1e-6);
+            if (((i+1)%16 == 0 || i+1 == n_gen) &&
+                    !hkv_measure(ctx, "decode", i+1, n_gen, start, prev, counted)) return false;
+        }
         token = std::rand() % n_vocab;
+    }
+    if (!latency.empty()) {
+        std::sort(latency.begin(), latency.end());
+        auto p = [&](int pc) { return latency[(pc*latency.size()-1)/100]; };
+        fprintf(stderr, "HKV token ms P50=%.2f P95=%.2f P99=%.2f\n", p(50), p(95), p(99));
     }
     return true;
 }

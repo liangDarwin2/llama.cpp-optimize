@@ -732,30 +732,46 @@ struct server_slot {
         return stop_pos;
     }
 
+    static bool hkv_rates() {
+        static const bool enabled = [] {
+            const char * flag = getenv("LLAMA_HKV_RATES");
+            return flag && std::string(flag) == "1";
+        }();
+        return enabled;
+    }
+
     void print_timings_tg() {
-        if (stats.n_gen < 100) {
+        const bool live = hkv_rates();
+        if (stats.n_gen < (live ? 2 : 100)) {
             return;
         }
 
         const int64_t t_now = ggml_time_us();
 
-        if (t_now - t_print_last < 3*1000*1000) {
+        if (t_now - t_print_last < (live ? 1 : 3)*1000*1000) {
             return;
         }
 
         const double n_gen_second     = stats.n_gen_tps();
-        const double n_gen_second_win = 1e6 / (t_now - t_print_last) * (stats.n_gen - n_gen_last);
+        // The first sampled token marks the end of prefill.
+        const int32_t start = live ? std::max(1, n_gen_last) : n_gen_last;
+        const double n_gen_second_win = 1e6 / (t_now - t_print_last) * (stats.n_gen - start);
 
         t_print_last = t_now;
         n_gen_last = stats.n_gen;
 
-        SLT_INF(*this, "n_gen = %6d, tg = %6.2f t/s, tg_3s = %6.2f t/s\n", (int) stats.n_gen, n_gen_second, n_gen_second_win);
+        if (live) {
+            SLT_INF(*this, "HKV prefill=%.2f t/s decode=%.2f t/s recent=%.2f t/s generated=%d\n",
+                    stats.n_prompt_tps(), n_gen_second, n_gen_second_win, (int) stats.n_gen);
+        } else {
+            SLT_INF(*this, "n_gen = %6d, tg = %6.2f t/s, tg_3s = %6.2f t/s\n", (int) stats.n_gen, n_gen_second, n_gen_second_win);
+        }
     }
 
     void print_timings_pp() const {
         const double t_prompt_total = stats.t_prompt_ms();
 
-        if (t_prompt_total < 3000.0) {
+        if (t_prompt_total < (hkv_rates() ? 1.0 : 3000.0)) {
             return;
         }
 
