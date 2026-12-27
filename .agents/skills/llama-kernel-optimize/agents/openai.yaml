@@ -1,0 +1,4 @@
+interface:
+  display_name: "跨模型推理算子优化"
+  short_description: "按实际形状和硬件优化推理算子，用合成样例及配对测试复现和验收"
+  default_prompt: "用 $llama-kernel-optimize 定位目标模型的真实热点，从合成样例复现计算，按目标形状实现并验证收益。"
